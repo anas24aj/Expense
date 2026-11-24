@@ -15,7 +15,7 @@ SETTINGS = {'salary_minor': None, 'salary_currency': None, 'salary_day': None, '
             'debt_strategy': 'avalanche', 'extra_to_debt_minor': None,
             'fd_rates_bp': {'INR': engine.NRE_FD_RATE_BP, 'SAR': 500}}  # what "a safe deposit" pays, per currency: the asset verdict's yardstick
 TXN_SQL = ('SELECT t.*, m.purpose, m.confidence, m.set_by, m.person_member_id, m.person_contact_id, m.liability_id, m.asset_id, '
-           'm.commitment_id, m.claim_id, m.fund_id, a.name AS account_name, a.visibility, a.owner_member_id '
+           'm.commitment_id, m.claim_id, m.fund_id, m.origin, m.context_kind, m.context_id, a.name AS account_name, a.visibility, a.owner_member_id '
            'FROM transactions t LEFT JOIN txn_meta m ON m.txn_id = t.id AND m.household_id = t.household_id '
            'LEFT JOIN accounts a ON a.id = t.account_id AND a.household_id = t.household_id '
            'WHERE t.household_id = :hid AND t.deleted_at IS NULL ORDER BY t.day, t.occurred_at, t.id')
@@ -131,7 +131,7 @@ def load(req):
     for t in rows:
         debit = t['direction'] == 'debit'
         purpose = t['purpose'] or ('spend' if debit else 'income')
-        user = t['set_by'] == 'user'
+        user = t['set_by'] == 'user' and t['origin'] != 'import'  # a loader's meaning still matches the plan's rules
         if t['id'] in lent:
             b = lent[t['id']]
             t = {**t, 'purpose': b['purpose'], 'person_member_id': b['member_id'], 'person_contact_id': b['contact_id']}

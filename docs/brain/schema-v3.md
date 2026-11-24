@@ -81,6 +81,10 @@ liabilities.profit_method reducing|flat (default reducing)   -- flat: a Murabaha
 account_borrowers(id, household_id, account_id, member_id|contact_id, from_day, to_day, purpose lend|support, created_at)   -- "someone else used this card", kept as a rule; 009
 assets.kind += home   -- a rented home: no purchase or verdict; details.auto_tag {currency, country, categories {category: cost_type | {cost_type, from?}}, from?}, details.fund_id (its rent pot), details.photo (data URL < 90 KB)
 trip_txns.status += excluded   -- taken off a trip it would count on by its dates
+txn_meta.origin ''|import, txn_meta.context_kind, txn_meta.context_id   -- who wrote the meaning, and what it belongs to (trip, event, claim, property); 015. import rows keep their meaning but still pair and match (docs/brain/ontology.md)
+transactions.bank_ref   -- the bank's reference (UTR, RRN, transfer no.) that both legs of a transfer may carry; 015
+txn_links.status confirmed|suggested (default confirmed)   -- suggested: a likely transfer pair (amounts within 2%) waiting in Review; 015
+liability_schedule(id, liability_id, due_on, amount_minor, paid_txn_id NULL)   -- dated instalments: Tabby/Tamara plans; 015
 members.photo, contacts.photo   -- no change (2026-11-24): still data URLs; the API now serves them at /api/photo/{member|contact}/{id} and returns that URL
 ```
 

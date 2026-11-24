@@ -15,6 +15,7 @@ KINDS = {'bank', 'wallet', 'credit_card', 'debit_card', 'bnpl', 'loan', 'cash', 
 PURPOSES = {'spend', 'fee', 'transfer', 'income', 'support', 'lend', 'repaid', 'borrow', 'repay', 'loan_payment', 'claim',
             'reimbursement', 'asset', 'saving', 'refund', 'ignore'}
 LINK_KINDS = {'transfer', 'refund', 'repayment', 'deposit'}
+ORIGINS = {'', 'import'}  # txn_meta.origin: '' = the app or a person in it; import = a loader
 MAX_PAGE = 200
 TXN_SELECT = ('SELECT t.*, m.purpose, m.confidence, m.set_by, m.person_member_id, m.person_contact_id, m.claim_id, m.commitment_id, m.liability_id, m.fund_id, '
               'a.name AS account_name, a.institution AS account_institution, a.last4 AS account_last4 FROM transactions t '
@@ -431,8 +432,23 @@ def patch_transaction(req):
         if fund and fund['tenant_contact_id'] and req.hh.one('SELECT id FROM splits WHERE household_id = :hid AND txn_id = :t AND settled_at IS NULL', t=row['id']):
             raise ApiError(400, 'this payment is split with people already; a rent pot splits it with its co-owners, so remove the split first')
         changed.setdefault('purpose', meta['purpose'])
-    if changed:
+    if 'asset_id' in b:  # a payment towards a property or vehicle (own money in; the loan part comes from the lender)
+        aid = b['asset_id'] and valid.ident(b['asset_id'], 'asset_id')
+        if aid and not req.hh.one('SELECT id FROM assets WHERE id = :a AND household_id = :hid', a=aid):
+            raise ApiError(400, 'unknown asset_id')
+        changed['asset_id'] = aid or None
+    if 'bank_ref' in b:
+        req.hh.update('transactions', row['id'], bank_ref=valid.text(b['bank_ref'], 'bank_ref', 40, required=False))
+    tags = {}  # where the meaning came from and what it belongs to; a PATCH without origin is a person's own call
+    if changed or any(k in b for k in ('origin', 'context_kind', 'context_id')):
+        tags['origin'] = valid.choice(b.get('origin') or '', ORIGINS, 'origin')
+        if 'context_kind' in b:
+            tags['context_kind'] = valid.text(b['context_kind'] or '', 'context_kind', 20, required=False)
+        if 'context_id' in b:
+            tags['context_id'] = b['context_id'] and valid.text(b['context_id'], 'context_id', 80)
+    if changed or tags:
         classify.save_meta(req.hh, row['id'], {**meta, **changed, 'confidence': 1.0}, 'user')
+        req.hh.run(f'UPDATE txn_meta SET {", ".join(f"{k} = :{k}" for k in tags)} WHERE txn_id = :t AND household_id = :hid', t=row['id'], **tags)
         if b.get('apply_to_merchant') and row['merchant']:
             classify.apply_rule(req.hh, row['merchant'], changed.get('category', ''), changed.get('purpose', ''),
                                 changed.get('person_member_id'), changed.get('person_contact_id'))

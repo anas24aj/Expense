@@ -5,7 +5,7 @@
 A meaning the user set (txn_meta.set_by = 'user') is never overwritten."""
 import json
 import re
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from pathlib import Path
 
 import domain  # FEE, CARD_PAY, LOAN word lists (v2)
@@ -26,9 +26,15 @@ KIND_CATEGORY = {'rent': 'Rent & EMI', 'emi': 'Rent & EMI', 'bill': 'Bills & Uti
 BOUNCE = re.compile(r'bounce|dishono?u?r|insufficient (?:funds|bal)|\b(?:ecs|ach|nach|si|chq|cheque|emi|mandate)[ -]?(?:return|rtn|rej)'
                     r'|\breturn(?:ed)? (?:emi|ecs|ach|nach|chq|cheque|mandate|debit)', re.I)
 CHARGE = re.compile(r'charge|\bchg|\bchrg|\bfee|penal', re.I)
-SELECT = ('SELECT t.*, r.body AS raw_body, a.kind AS account_kind FROM transactions t '
+SELECT = ('SELECT t.*, r.body AS raw_body, a.kind AS account_kind, m.purpose AS meta_purpose, m.set_by AS meta_set_by FROM transactions t '
           'LEFT JOIN raw_messages r ON r.id = t.raw_message_id AND r.household_id = t.household_id '
-          'LEFT JOIN accounts a ON a.id = t.account_id AND a.household_id = t.household_id ')
+          'LEFT JOIN accounts a ON a.id = t.account_id AND a.household_id = t.household_id '
+          'LEFT JOIN txn_meta m ON m.txn_id = t.id AND m.household_id = t.household_id ')
+
+
+def called_transfer(t):
+    """A person or a loader already said this leg is a transfer: that counts as its transfer words."""
+    return t.get('meta_purpose') == 'transfer' and t.get('meta_set_by') == 'user'
 
 
 def merchant_key(m):
@@ -58,6 +64,12 @@ def _within(t, o, days):
     return abs((date.fromisoformat(t['day']) - date.fromisoformat(o['day'])).days) <= days
 
 
+def _at(s):
+    """An occurred_at as an aware datetime: 'Z' and a bare local time (a loader's row) read as UTC."""
+    d = datetime.fromisoformat(s.replace('Z', '+00:00') if len(s) > 10 else s + 'T00:00:00+00:00')
+    return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
+
+
 def _pair(hh, t):
     """The other leg of a transfer for t, or None: opposite direction, another own account, same amount (or a
     plausible FX conversion), close in time, and transfer words where two SMS are involved."""
@@ -76,7 +88,7 @@ def _pair(hh, t):
         d, c = (t, o) if debit_first else (o, t)
         if d is o and server.PURCHASE.search(text_of(o)):
             continue
-        words_d, words_c = server.transfer_like({'body': text_of(d)}), server.transfer_like({'body': text_of(c)})
+        words_d, words_c = (called_transfer(x) or server.transfer_like({'body': text_of(x)}) for x in (d, c))
         sms = d['source'] == 'sms' and c['source'] == 'sms'
         if d['currency'] == c['currency']:
             if d['amount_minor'] != c['amount_minor'] or not _within(d, c, SMS_LINK_DAYS if sms else LINK_DAYS):
@@ -87,10 +99,22 @@ def _pair(hh, t):
             rng = server.FX_RATIO.get((d['currency'], c['currency']))
             if not rng or not rng[0] <= c['amount_minor'] / d['amount_minor'] <= rng[1] or not words_d:
                 continue
-        gap = abs((datetime.fromisoformat(t['occurred_at']) - datetime.fromisoformat(o['occurred_at'])).total_seconds())
+        gap = abs((_at(t['occurred_at']) - _at(o['occurred_at'])).total_seconds())
         if best is None or gap < best[0]:
             best = (gap, o)
     return best and best[1]
+
+
+def link_pair(hh, t, ctx):
+    """Link t to its other transfer leg when there is one; that leg is classified as a transfer after. The other leg or None."""
+    other = _pair(hh, t)
+    if other:
+        d, c = (t, other) if t['direction'] == 'debit' else (other, t)
+        hh.insert('txn_links', kind='transfer', from_txn=d['id'], to_txn=c['id'], set_by='rule', created_at=now(),
+                  fx_rate=None if d['currency'] == c['currency'] else round(c['amount_minor'] / d['amount_minor'], 6))
+        ctx.setdefault('also', []).append(other['id'])
+        ctx.get('linked', set()).update((d['id'], c['id']))
+    return other
 
 
 def _linked(hh, tid):
@@ -103,15 +127,8 @@ def infer(hh, t, ctx):
     out = lambda purpose, category, conf, **kw: {'purpose': purpose, 'category': category, 'confidence': conf, **kw}
     if t['id'] in ctx['linked'] if 'linked' in ctx else _linked(hh, t['id']):
         return out('transfer', OWN_TRANSFER, 0.95)
-    if ctx.get('pair', True):
-        other = _pair(hh, t)
-        if other:
-            d, c = (t, other) if debit else (other, t)
-            hh.insert('txn_links', kind='transfer', from_txn=d['id'], to_txn=c['id'], set_by='rule', created_at=now(),
-                      fx_rate=None if d['currency'] == c['currency'] else round(c['amount_minor'] / d['amount_minor'], 6))
-            ctx.setdefault('also', []).append(other['id'])
-            ctx.get('linked', set()).update((d['id'], c['id']))
-            return out('transfer', OWN_TRANSFER, 0.95)
+    if ctx.get('pair', True) and link_pair(hh, t, ctx):
+        return out('transfer', OWN_TRANSFER, 0.95)
     if debit and BOUNCE.search(text) and CHARGE.search(text):
         return out('fee', FEES, 0.9)
     if debit:
@@ -198,13 +215,17 @@ def reclassify(hh, txn_ids=None, pair=True):
         where = f'AND t.id IN {sql} '
     with hh.db.tx():
         metas = {m['txn_id']: m for m in hh.run('SELECT * FROM txn_meta t WHERE household_id = :hid ' + where.replace('t.id', 't.txn_id'), **params)}
-        rows = [t for t in hh.run(SELECT + "WHERE t.household_id = :hid AND t.deleted_at IS NULL " + where + "ORDER BY t.occurred_at, t.dedupe_key, t.id", **params)
-                if (metas.get(t['id']) or {}).get('set_by') != 'user']
+        everything = hh.run(SELECT + "WHERE t.household_id = :hid AND t.deleted_at IS NULL " + where + "ORDER BY t.occurred_at, t.dedupe_key, t.id", **params)
+        rows = [t for t in everything if (metas.get(t['id']) or {}).get('set_by') != 'user']
         ctx, done = _context(hh, pair), []
         ctx['linked'] = {x for l in hh.run("SELECT from_txn, to_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer'") for x in (l['from_txn'], l['to_txn'])}
-        for t in rows:
-            save_meta(hh, t['id'], infer(hh, t, ctx), old=metas.get(t['id']), category=t['category'])
-            done.append(t['id'])
+        for t in everything:
+            m = metas.get(t['id']) or {}
+            if m.get('set_by') != 'user':
+                save_meta(hh, t['id'], infer(hh, t, ctx), old=metas.get(t['id']), category=t['category'])
+                done.append(t['id'])
+            elif pair and m.get('origin') == 'import' and m['purpose'] == 'transfer' and t['id'] not in ctx['linked']:
+                link_pair(hh, t, ctx)  # a loader's transfer leg finds its other leg; its own meaning stays as the loader set it
         for other in set(ctx.get('also', [])) - set(done):  # the other leg of a new pair, unless the user set it
             if not hh.one("SELECT txn_id FROM txn_meta WHERE txn_id = :t AND household_id = :hid AND set_by = 'user'", t=other):
                 save_meta(hh, other, {'purpose': 'transfer', 'category': OWN_TRANSFER, 'confidence': 0.95})
