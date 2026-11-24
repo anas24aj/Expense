@@ -362,8 +362,9 @@ def _mcp_url(req, kid):
 
 @route('GET', '/api/mcp-key')
 def get_mcp_key(req):
+    """This user's link, or url None: a GET never makes a key (prefetchers, and viewers, who can't write)."""
     k = req.hh.one('SELECT id FROM mcp_keys WHERE household_id = :hid AND user_id = :u', u=req.user['id'])
-    return {'url': _mcp_url(req, k['id'])} if k else new_mcp_key(req)
+    return {'url': _mcp_url(req, k['id']) if k else None}
 
 
 @route('POST', '/api/mcp-key')
@@ -373,3 +374,9 @@ def new_mcp_key(req):
     kid = new_id()
     req.hh.insert('mcp_keys', id=kid, user_id=req.user['id'], key_hash=sha(link_token(req.db, 'mcp', kid)), created_at=now())
     return {'url': _mcp_url(req, kid)}
+
+
+@route('DELETE', '/api/mcp-key')
+def delete_mcp_key(req):
+    req.hh.run('DELETE FROM mcp_keys WHERE household_id = :hid AND user_id = :u', u=req.user['id'])
+    return {'url': None}

@@ -500,6 +500,7 @@ on('POST', '/devices', (_m, b) => { const d: Device = { id: id(), name: b.name, 
   return { device: d, key, sms_url, setup: JSON.stringify({ url: sms_url, key }), shortcut_url: '' }; });
 on('DELETE', '/devices/{id}', m => { devices.splice(devices.findIndex(x => x.id === m[1]), 1); return { id: m[1], deleted: true }; });
 on('GET', '/mcp-key', () => ({ url: location.origin + '/mcp/mk_7f3a9c21d84e4b0a' }));
+on('DELETE', '/mcp-key', () => ({ url: null }));
 on('POST', '/mcp-key', () => ({ url: location.origin + '/mcp/mk_' + Math.random().toString(16).slice(2, 18) }));
 
 on('GET', '/accounts', () => ({ items: accounts, recent_ids: [...new Set(txns.map(t => t.account_id).filter(Boolean))] }));

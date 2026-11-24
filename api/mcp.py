@@ -14,10 +14,8 @@ VERSIONS = ('2025-06-18', '2025-03-26', '2024-11-05')
 MAX_BODY = 256 * 1024
 _S = lambda props, req=(): {'type': 'object', 'properties': props, 'required': list(req), 'additionalProperties': False}
 _STR, _INT = {'type': 'string'}, {'type': 'integer'}
-PURPOSES = ['spend', 'fee', 'transfer', 'income', 'support', 'lend', 'repaid', 'borrow', 'repay', 'loan_payment', 'claim',
-            'reimbursement', 'asset', 'saving', 'refund', 'ignore']
-
-# name: (description, input schema, method, path, read-only). Arguments become the query (GET) or the body.
+# name: (description, input schema, method, path, read-only). Read-only by design: every tool is a GET and its arguments
+# become the query, so a prompt-injected model can read but never add or change anything.
 TOOLS = {
     'get_home': ('This month at a glance: income, spent, committed, free money, next dues, 6-month look-ahead, alerts. Amounts in the household base currency.',
                  _S({}), 'GET', '/api/insights/home', True),
@@ -43,18 +41,13 @@ TOOLS = {
                    _S({}), 'GET', '/api/assets', True),
     'get_advice': ('Rules-based steps for this month’s free money: emergency fund, costly debt first, funds, cheap debt vs an NRE FD, investing. Not financial advice.',
                    _S({}), 'GET', '/api/insights/advice', True),
-    'add_transaction': ('Record a transaction by hand. Only when the user asks.',
-                        _S({'day': _STR, 'amount_minor': _INT, 'currency': _STR, 'direction': {'type': 'string', 'enum': ['debit', 'credit']},
-                            'merchant': _STR, 'account_id': _STR, 'category': _STR, 'purpose': {'type': 'string', 'enum': PURPOSES}, 'note': _STR},
-                           ['day', 'amount_minor', 'currency', 'direction', 'merchant']), 'POST', '/api/transactions', False),
-    'set_purpose': ('Say what a transaction was for, optionally for every transaction from that merchant. Only when the user asks.',
-                    _S({'txn_id': _STR, 'purpose': {'type': 'string', 'enum': PURPOSES}, 'category': _STR, 'apply_to_merchant': {'type': 'boolean'}},
-                       ['txn_id', 'purpose']), 'PATCH', '/api/transactions/{txn_id}', False),
 }
 
 
 def call_route(db, who, method, path, args):
-    """Run an API route in-process as this user: GET args become the query, others the JSON body."""
+    """Run a GET route in-process as this user; its args become the query. Anything else is refused."""
+    if method != 'GET':
+        raise ApiError(403, 'this connector is read-only')
     router._load()
     path = path.format(**{k: v for k, v in args.items() if isinstance(v, str)})
     args = {k: v for k, v in args.items() if f'{{{k}}}' not in path}
@@ -88,7 +81,7 @@ def reply(db, who, msg):
         return ok({'protocolVersion': asked if asked in VERSIONS else VERSIONS[0], 'capabilities': {'tools': {'listChanged': False}},
                    'serverInfo': {'name': 'expense', 'title': 'Family money', 'version': '3'},
                    'instructions': 'A family’s money across Saudi Arabia (SAR) and India (INR): spending, commitments, debts, claims, assets and a '
-                                   'look-ahead. Money is {minor, currency}: divide minor by 100. Use add_transaction and set_purpose only when the user asks.'})
+                                   'look-ahead. Money is {minor, currency}: divide minor by 100. Read-only: changes are made in the app.'})
     if method == 'ping':
         return ok({})
     if method == 'tools/list':
@@ -104,6 +97,10 @@ def reply(db, who, msg):
             return ok({'content': [{'type': 'text', 'text': json.dumps(data, ensure_ascii=False, default=str)}], 'structuredContent': data, 'isError': False})
         except ApiError as e:
             return ok({'content': [{'type': 'text', 'text': f'Could not do that: {e.message}'}], 'isError': True})
+        except Exception as e:  # one broken tool answers as a tool error, not a 500 for the whole message
+            traceback.print_exc(file=sys.stderr)
+            router.log_error(db, f"MCP {params.get('name')}", e, Scoped(db, who['household_id']))
+            return ok({'content': [{'type': 'text', 'text': 'internal error'}], 'isError': True})
     return {'jsonrpc': '2.0', 'id': msg['id'], 'error': {'code': -32601, 'message': f'unknown method: {method}'}}
 
 
@@ -137,6 +134,6 @@ def app(environ, start_response):
     except Exception as e:
         traceback.print_exc(file=sys.stderr)
         router.log_error(db, 'POST /mcp', e, Scoped(db, who['household_id']) if who else None)
-        return send('500 Internal Server Error', {'error': 'something went wrong on our side', 'kind': type(e).__name__})
+        return send('500 Internal Server Error', {'error': 'something went wrong on our side'})
     finally:
         db.close()

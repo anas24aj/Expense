@@ -154,13 +154,16 @@ class AuthTest(Base):
 
     def test_mcp_key(self):
         c = signup('mcp@x.com')
-        url = c.ok('GET', '/api/mcp-key')['url']
+        self.assertIsNone(c.ok('GET', '/api/mcp-key')['url'])  # a GET never makes a key
+        url = c.ok('POST', '/api/mcp-key')['url']
         self.assertEqual(c.ok('GET', '/api/mcp-key')['url'], url)
         key = url.rsplit('/', 1)[1]
         who = auth.mcp_user(key)
         self.assertEqual(who['user']['email'], 'mcp@x.com')
-        c.ok('POST', '/api/mcp-key')
+        key2 = c.ok('POST', '/api/mcp-key')['url'].rsplit('/', 1)[1]
         self.assertIsNone(auth.mcp_user(key))
+        c.ok('DELETE', '/api/mcp-key')
+        self.assertIsNone(auth.mcp_user(key2))
 
 
 class V2CarryOverTest(Base):

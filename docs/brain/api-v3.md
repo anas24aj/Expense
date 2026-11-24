@@ -38,7 +38,7 @@ Conventions
 | GET | /devices | → `{items: [{id, name, platform, member_id, created_at, last_seen}]}` |
 | POST | /devices | `{name, platform: iphone|android|other}` → `{device, key, sms_url (the batch route), setup: "<json string {url,key}>", shortcut_url}` (key shown once). GET /devices also returns `shortcut_url` (SHORTCUT_URL, else `/ledger-sms.shortcut` when that signed file is in web/public) |
 | DELETE | /devices/{id} | revoke |
-| GET | /mcp-key | → `{url}` personal MCP connector link (POST rotates) |
+| GET/POST/DELETE | /mcp-key | → `{url}` personal read-only MCP connector link, or null; POST makes/rotates, DELETE revokes |
 
 Member: `{id, display_name, relation, role, user_id|null, email|null}`. Contact: `{id, name, email, phone, on_app}`.
 
@@ -124,7 +124,7 @@ Additions and decisions beyond the tables above; the UI may rely on them.
   (with `link`) are listed to owners/admins only (empty list for others).
 - **Members**: `POST /members` with `email` returns Member + `invite` (Invite with `link`); `PATCH /members/{id}` with
   `email` invites a login-less member. Owner can't be removed or re-roled; removing a member revokes their phones.
-- **Devices**: `POST /devices` → 201. `GET /mcp-key` makes a key on first call; POST rotates (old URL stops working).
+- **Devices**: `POST /devices` → 201. `GET /mcp-key` → `{url}` or `{url: null}` (a GET never makes a key); POST makes or rotates it (old URL stops working; viewers can't), DELETE revokes. MCP tools are GET-only: no write tools, and `call_route` refuses other methods.
 - **Accounts**: POST/PATCH fields `kind, name, currency, institution, country, last4, visibility, owner_member_id,
   credit_limit_minor, opening_balance_minor, opening_as_of, due_day, statement_day, rate_bp`; PATCH also `archived`
   (bool). `GET /accounts?archived=1` includes archived. Balance sign: negative = owed (cards). `balance` is the last

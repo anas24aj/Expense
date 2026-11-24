@@ -383,7 +383,7 @@ class PlanTest(unittest.TestCase):
     # ---- MCP ----
 
     def mcp(self, msg, key=None):
-        key = key or self.ok('GET', '/mcp-key')['url'].rsplit('/mcp/', 1)[1]
+        key = key or (self.ok('GET', '/mcp-key')['url'] or self.ok('POST', '/mcp-key')['url']).rsplit('/mcp/', 1)[1]
         return self.call('POST', '/mcp/' + key, msg)
 
     def test_mcp(self):
@@ -393,9 +393,9 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(init['result']['serverInfo']['name'], 'expense')
         tools = {t['name']: t for t in self.mcp({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})[1]['result']['tools']}
         self.assertEqual(set(tools), {'get_home', 'get_month', 'get_lookahead', 'what_if', 'list_transactions', 'search_transactions', 'get_people',
-                                      'get_commitments', 'get_liabilities', 'get_claims', 'get_assets', 'get_advice', 'add_transaction', 'set_purpose'})
+                                      'get_commitments', 'get_liabilities', 'get_claims', 'get_assets', 'get_advice'})
         self.assertTrue(all(t['inputSchema']['type'] == 'object' for t in tools.values()))
-        self.assertFalse(tools['add_transaction']['annotations']['readOnlyHint'])
+        self.assertTrue(all(t['annotations']['readOnlyHint'] for t in tools.values()))
         self.ok('POST', '/liabilities', {'kind': 'loan', 'name': 'Car', 'currency': 'SAR', 'opening_balance_minor': 12000_00, 'emi_minor': 1000_00})
         out = self.mcp({'jsonrpc': '2.0', 'id': 3, 'method': 'tools/call', 'params': {'name': 'get_liabilities', 'arguments': {}}})[1]['result']
         self.assertEqual(out['content'][0]['type'], 'text')
@@ -408,10 +408,11 @@ class PlanTest(unittest.TestCase):
         self.assertEqual(self.mcp({'jsonrpc': '2.0', 'id': 6, 'method': 'ping'})[1]['result'], {})
         self.assertEqual(self.mcp({'jsonrpc': '2.0', 'id': 7, 'method': 'tools/list'}, key='wrong')[0], 401)
         tool = lambda name, args: self.mcp({'jsonrpc': '2.0', 'id': 8, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}})[1]['result']
-        added = tool('add_transaction', {'day': self.today, 'amount_minor': 45_00, 'currency': 'SAR', 'direction': 'debit', 'merchant': 'Kudu'})
-        self.assertFalse(added['isError'], added)
-        tid = added['structuredContent']['id']
-        self.assertEqual(tool('set_purpose', {'txn_id': tid, 'purpose': 'lend'})['structuredContent']['purpose'], 'lend')
+        self.assertEqual(self.mcp({'jsonrpc': '2.0', 'id': 9, 'method': 'tools/call', 'params': {'name': 'add_transaction', 'arguments': {}}})[1]['error']['code'], -32602)
+        from api import mcp
+        with self.assertRaises(router.ApiError):  # read-only even if a write tool came back
+            mcp.call_route(self.db, None, 'POST', '/api/transactions', {})
+        tid = self.txn(45_00, 'debit', 'Kudu')
         found = tool('search_transactions', {'q': 'kudu'})['structuredContent']['items']
         self.assertEqual([t['id'] for t in found], [tid])
 

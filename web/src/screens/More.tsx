@@ -906,8 +906,9 @@ export function DevicesPage() {
 
 /* ---------- Connect Claude ---------- */
 export function ClaudePage() {
-  const q = useApi<{ url: string }>('/mcp-key');
+  const q = useApi<{ url: string | null }>('/mcp-key');
   const rotate = useWrite('POST', '/mcp-key');
+  const viewer = useApi<Me>('/auth/me').data?.member.role === 'viewer';
   const toast = useToast();
   return (
     <Page title="Connect Claude" back="/more" subtitle="Ask “can I afford a trip home in March?” and get answers from your real numbers.">
@@ -917,9 +918,13 @@ export function ClaudePage() {
           <div className="step"><span className="n">2</span><div><b>Add it in Claude</b><p className="caption">Settings → Connectors → Add custom connector → paste.</p></div></div>
           <div className="step"><span className="n">3</span><div><b>Ask away</b><p className="caption">“What did we spend on groceries this month?” · “When am I debt-free if I add SAR 1,000 a month?”</p></div></div>
         </div>
-        {q.data ? <p className="code">{q.data.url}</p> : <div className="skel" style={{ height: 40 }} />}
-        <button className="btn block" disabled={!q.data} onClick={() => copy(q.data!.url, toast, 'Link copied')}><Icon name="copy" />Copy link</button>
-        <button className="btn block danger" onClick={async () => { if (confirm('Make a new link? The old one stops working.')) { await rotate.mutateAsync(undefined); toast('New link made'); } }}>Make a new link</button>
+        <p className="caption">Read-only: Claude can look at your numbers but can’t add or change anything.</p>
+        {!q.data ? <div className="skel" style={{ height: 40 }} /> : q.data.url ? <>
+          <p className="code">{q.data.url}</p>
+          <button className="btn block" onClick={() => copy(q.data!.url!, toast, 'Link copied')}><Icon name="copy" />Copy link</button>
+          <button className="btn block danger" onClick={async () => { if (confirm('Make a new link? The old one stops working.')) { await rotate.mutateAsync(undefined); toast('New link made'); } }}>Make a new link</button>
+        </> : viewer ? <p className="caption">Ask the household owner: viewers can’t make a link.</p>
+          : <button className="btn block" disabled={rotate.isPending} onClick={async () => { await rotate.mutateAsync(undefined); toast('Link made'); }}><Icon name="link" />Make my link</button>}
       </div>
     </Page>
   );

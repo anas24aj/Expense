@@ -41,10 +41,8 @@ class HardeningTest(Base):
         add = {'day': '2026-11-02', 'amount_minor': 500, 'currency': 'SAR', 'merchant': 'X'}
         self.assertEqual(v.call('POST', '/api/transactions', add)[0], 403)
         self.assertEqual(v.call('POST', '/api/devices', {'name': 'p', 'platform': 'android'})[0], 403)
-        key = v.ok('GET', '/api/mcp-key')['url'].split('/mcp/')[1]
-        rpc = lambda name, args: Client().call('POST', f'/mcp/{key}', {'jsonrpc': '2.0', 'id': 1, 'method': 'tools/call', 'params': {'name': name, 'arguments': args}})
-        self.assertTrue(rpc('add_transaction', add)[1]['result']['isError'])
-        self.assertFalse(rpc('list_transactions', {})[1]['result']['isError'])
+        self.assertIsNone(v.ok('GET', '/api/mcp-key')['url'])
+        self.assertEqual(v.call('POST', '/api/mcp-key')[0], 403)  # viewers can't make a key
         owner.ok('POST', '/api/transactions', add)  # owners still write
 
     def test_shared_needs_the_contact_invite_link(self):
