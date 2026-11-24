@@ -1,2 +1,11 @@
 android/
 .github/
+tests/
+test_*.py
+scripts/
+loader/
+docs/
+*.md
+web/node_modules/
+__pycache__/
+.venv/

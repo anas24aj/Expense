@@ -10,7 +10,7 @@ from datetime import date
 import engine
 from api import insights
 from api.app import ApiError, route
-from api.db import now
+from api.db import now, per_request
 
 M = engine.money
 LIAB_KINDS = ('loan', 'credit_card', 'bnpl', 'person', 'other')
@@ -613,6 +613,7 @@ HOME_AUTO_TAG = {'currency': 'SAR', 'country': 'SA', 'categories': {'Rent & EMI'
                                                                      'Telecom & Internet': 'internet', 'Groceries': 'groceries'}}
 
 
+@per_request
 def asset_cost_rows(hh):
     """Every asset cost: the ones tagged by hand (asset_costs), plus spending a rented home's auto-tag rule picks up
     (details.auto_tag: {currency, country, categories: {category: cost_type}, from?}), marked auto. A cost tagged by
@@ -639,6 +640,7 @@ def asset_cost_rows(hh):
     return rows
 
 
+@per_request
 def borrowed(hh):
     """{txn id: account_borrowers row} for plain spending on a lent card inside a saved range (POST /accounts/{id}/used-by)
     that the user hasn't set themselves and that isn't split. Fees, interest and card charges are purpose fee, so they stay yours."""
@@ -653,6 +655,7 @@ def borrowed(hh):
     return out
 
 
+@per_request
 def shared_costs(hh):
     """What sharers owe the household for shared costs it paid (+), or it owes them for ones they paid (-):
     [{key: (member|contact, id), currency, minor, day, created_at, what}]. Each asset sharer's % of a tagged cost (a cost a

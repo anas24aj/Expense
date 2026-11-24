@@ -5,6 +5,7 @@ import re
 import sqlite3
 import ssl
 import uuid
+from functools import wraps
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
@@ -34,6 +35,7 @@ SCHEMA = 'v3'
 
 class DB:
     def __init__(self, url=None):
+        self.writes, self._memo = 0, {}  # see per_request
         self.url = _url() if url is None else url
         self.pg = self.url.startswith(('postgres://', 'postgresql://'))
         if self.pg:
@@ -68,6 +70,8 @@ class DB:
 
     def run(self, sql, **params):
         """Run one statement with :name params; returns a list of dicts."""
+        if sql.lstrip()[:6].upper() != 'SELECT':
+            self.writes += 1  # anything but a plain read drops per_request results
         if self.pg:
             from pg8000.exceptions import InterfaceError
             try:
@@ -132,6 +136,19 @@ class DB:
             _idle[self.url].append(self.conn)
         else:
             self.conn.close()
+
+
+def per_request(fn):
+    """fn(hh) once per connection (one request) until that connection's next write: for read helpers that one request
+    reaches through several paths. Callers must not change what it returns."""
+    @wraps(fn)
+    def cached(hh):
+        key, db = (fn, hh.hid), hh.db
+        hit = db._memo.get(key)
+        if hit is None or hit[0] != db.writes:
+            hit = db._memo[key] = (db.writes, fn(hh))
+        return hit[1]
+    return cached
 
 
 class Scoped:

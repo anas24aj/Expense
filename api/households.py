@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from api import auth, emailer, valid
 from api.app import DIST, ApiError, route
-from api.db import Scoped, new_id, now
+from api.db import Scoped, new_id, now, per_request
 
 RELATIONS = {'self', 'spouse', 'parent', 'child', 'sibling', 'other'}
 ROLES = {'admin', 'member', 'viewer'}  # 'owner' is only the household's creator
@@ -314,6 +314,7 @@ def _tz(hh):
     return (hh.db.one('SELECT timezone FROM households WHERE id = :id', id=hh.hid) or {}).get('timezone')
 
 
+@per_request
 def balances(hh):
     """{(kind, id): {currency: net minor}}: + they owe the household, - it owes them. Unsettled splits of the household's
     payments, lend/repaid/borrow/repay movements and shared costs (plan.shared_costs: asset sharers, commitment sharers)

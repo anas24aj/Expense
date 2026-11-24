@@ -18,6 +18,22 @@ def household(c):
 
 
 class HardeningTest(Base):
+    def test_per_request_reads_once_until_a_write(self):
+        calls = []
+
+        @dbmod.per_request
+        def count(hh):
+            calls.append(hh.hid)
+            return hh.one('SELECT COUNT(*) AS n FROM contacts WHERE household_id = :hid')['n']
+        db = DB()
+        a, b = Scoped(db, 'h-a'), Scoped(db, 'h-b')
+        self.assertEqual([count(a), count(a), count(b)], [0, 0, 0])
+        self.assertEqual(calls, ['h-a', 'h-b'])  # once per household
+        db.run("UPDATE households SET name = name WHERE id = 'none'")
+        count(a)
+        self.assertEqual(calls, ['h-a', 'h-b', 'h-a'])  # a write drops it
+        self.assertTrue(all(router._routes[i][1].groups <= router._routes[i + 1][1].groups for i in range(len(router._routes) - 1)))
+
     def test_reimport_after_deleting_statement(self):
         c = signup('re@x.com')
         acc = c.ok('POST', '/api/accounts', {'kind': 'bank', 'name': 'SNB', 'currency': 'SAR'})

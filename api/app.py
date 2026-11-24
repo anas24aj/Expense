@@ -34,6 +34,7 @@ def route(method, pattern, auth='member'):
 
     def add(fn):
         _routes.append((method, rx, auth, fn))
+        _routes.sort(key=lambda r: r[1].groups)  # once, at import: literal paths win over /{id} (stable: ties keep order)
         return fn
     return add
 
@@ -180,7 +181,7 @@ def app(environ, start_response):
     try:
         req = Request(environ, db)
         allowed = False
-        for m, rx, level, fn in sorted(_routes, key=lambda r: r[1].groups):  # literal paths win over /{id}
+        for m, rx, level, fn in _routes:
             hit = rx.match(path)
             if not hit:
                 continue
