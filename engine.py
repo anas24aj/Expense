@@ -9,6 +9,7 @@ Shapes (amounts in minor units):
 """
 from collections import defaultdict
 from datetime import date, timedelta
+from statistics import median
 import re
 
 USD_SAR = 3.75  # the riyal is pegged to the dollar
@@ -64,17 +65,24 @@ def counted(t):
     return mine if t['direction'] == 'debit' else -t['amount_minor']
 
 
-def spent(txns, month, cur, rate, everyday=False):
-    """Your spending in a month, converted to `cur`. everyday: leave out payments of commitments."""
-    return sum(conv(counted(t), t['currency'], cur, rate) for t in txns
-               if t['day'].startswith(month) and not (everyday and t.get('commitment_id')))
+def spent(txns, month, cur, rate):
+    """Your spending in a month, converted to `cur`."""
+    return sum(conv(counted(t), t['currency'], cur, rate) for t in txns if t['day'].startswith(month))
 
 
 def everyday_avg(txns, month, cur, rate):
-    """Average everyday spending over the 3 full months before `month` (months with no data at all are skipped)."""
+    """Average everyday spending over the 3 full months before `month` (months with no data at all are skipped).
+    Leaves out commitment payments, an EMI's interest part (the look-ahead counts the whole EMI) and one-offs: a single
+    payment above the median month's total (the 6-monthly rent, a laptop), which would otherwise inflate every month ahead."""
     seen = {t['day'][:7] for t in txns}
     months = [m for m in (add_months(month, -k) for k in (1, 2, 3)) if m in seen]
-    return sum(spent(txns, m, cur, rate, everyday=True) for m in months) / len(months) if months else 0
+    if not months:
+        return 0
+    rows = [t for t in txns if t['day'][:7] in months and not t.get('commitment_id') and not str(t.get('id', '')).endswith(':interest')]
+    cap = median([spent(rows, m, cur, rate) for m in months])  # shortcut: with one month of data a one-off stays in; fine once 2+ months exist
+    if cap > 0:
+        rows = [t for t in rows if conv(counted(t), t['currency'], cur, rate) <= cap]
+    return sum(spent(rows, m, cur, rate) for m in months) / len(months)
 
 
 def income_of(txns, month, cur, rate):

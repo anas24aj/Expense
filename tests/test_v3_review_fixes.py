@@ -172,5 +172,17 @@ class ReviewFixesTest(test_v3_plan.PlanTest):
         self.assertEqual(h[-2]['net'], M(n['net']['minor'] - 1000_00))  # before this month's credit
 
 
+    def test_everyday_leaves_out_one_offs_and_emi_interest(self):
+        """#4: the 6-monthly rent paid once and an EMI's interest part (the look-ahead adds the whole EMI) stay out of
+        the everyday average, so "free" is not negative every month."""
+        row = lambda i, day, minor, purpose='spend': {'id': i, 'day': day, 'amount_minor': minor, 'currency': 'SAR', 'direction': 'debit',
+                                                      'purpose': purpose, 'category': 'Groceries'}
+        txns = []
+        for m in ('2026-08', '2026-09', '2026-10'):
+            txns += [row(m + 'a', m + '-05', 3000_00), row(m + 'b', m + '-15', 2000_00), row(m + 'e:interest', m + '-20', 500_00, 'fee')]
+        txns.append(row('rent', '2026-10-25', 42500_00))
+        self.assertEqual(engine.everyday_avg(txns, '2026-11', 'SAR', 25), 5000_00)
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only: PlanTest's own tests run in their module
     setattr(ReviewFixesTest, _name, None)
