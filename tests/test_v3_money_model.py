@@ -98,6 +98,27 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         mv = {g['key']: g for g in self.ok('GET', '/insights/movements', query='month=' + self.today[:7])['groups']}
         self.assertEqual([x['txn_ids'][0] for x in mv['unpaired']['items']], [e])
 
+    def test_sms_pairing(self):
+        """A transfer's two SMS pair whichever arrives first: by the bank reference (no transfer words needed), and a
+        remittance only within 3% of that day's rate."""
+        from datetime import datetime
+        from api import ingest
+        at = self.today + 'T{}:00+03:00'
+        sms = lambda sender, body, hhmm: ingest.ingest_sms(self.hh(), sender, body, datetime.fromisoformat(at.format(hhmm)), member_id=self.member['id'])[2]
+        inn = sms('SNB', 'SAR 2,000.00 credited to A/c XX4444. Ref 998877665544', '10:00')  # the credit lands first
+        out = sms('AlRajhiBank', 'SAR 2,000.00 debited from A/c XX5678. Ref 998877665544', '10:02')
+        self.assertEqual(self.db.one('SELECT bank_ref FROM transactions WHERE id = :t', t=out)['bank_ref'], '998877665544')
+        link = self.db.one("SELECT * FROM txn_links WHERE kind = 'transfer'")
+        self.assertEqual((link['from_txn'], link['to_txn'], link['status']), (out, inn, 'confirmed'))
+        self.assertEqual({self.meta(t)['purpose'] for t in (inn, out)}, {'transfer'})
+        # SAR -> INR at the stored rate of 25: 24.5 (2% off) pairs, 23 (8% off) does not, though FX_RATIO would allow it
+        far = sms('HDFCBK', 'INR 46,000.00 credited to A/c XX7777 by transfer', '11:00')
+        sent = sms('AlRajhiBank', 'SAR 2,000.00 debited from A/c XX5678 for international transfer', '11:05')
+        self.assertIsNone(self.db.one('SELECT id FROM txn_links WHERE from_txn = :s', s=sent))
+        near = sms('HDFCBK', 'INR 49,000.00 credited to A/c XX7777 by transfer', '11:30')
+        self.assertEqual(self.db.one('SELECT to_txn FROM txn_links WHERE from_txn = :s', s=sent)['to_txn'], near)
+        self.assertIsNone(self.db.one('SELECT id FROM txn_links WHERE to_txn = :f', f=far))
+
 
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)

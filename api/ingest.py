@@ -64,6 +64,18 @@ def find_account(hh, institution, last4, kind, currency, member_id, create=True)
     return hh.get('accounts', a['id'])
 
 
+# 'UTR 412345678901', 'RRN: 512345678901', 'Ref No. AB12CD34', 'IMPS Ref 4123…', 'رقم المرجع 123456': the bank's own
+# reference for the movement; both legs of a transfer often carry the same one.
+BANK_REF = re.compile(r'(?:\b(?:UTR|RRN|IMPS|NEFT|RTGS|UPI)(?:\s*(?:Ref(?:erence)?|No|number|ID))?|\bRef(?:erence)?(?:\s*(?:No|number|ID))?'
+                      r'|\bTxn\s*(?:ID|No)|المرجع|مرجع)\s*[.:#-]*\s*([A-Z0-9]{6,22})\b', re.I)
+
+
+def bank_ref_of(body):
+    """The bank reference in an SMS (upper-cased), or ''. Needs a digit, so a word after 'Ref' isn't taken for one."""
+    m = BANK_REF.search(body or '')
+    return m.group(1).upper() if m and any(ch.isdigit() for ch in m.group(1)) else ''
+
+
 def stated_balance(body):
     """('balance' | 'limit', minor) an SMS states after the transaction, or None (server.balances for one message)."""
     from parse import ARABIC_DIGITS
@@ -153,7 +165,7 @@ def ingest_sms(hh, sender, body, at, device_id=None, member_id=None):
     merchant = parsed['merchant'] or merchant_of(body)
     t = hh.insert('transactions', account_id=account['id'], member_id=member_id, occurred_at=when, day=day, amount_minor=parsed['amount_minor'],
                   currency=parsed['currency'], direction=parsed['direction'], merchant_raw=merchant, merchant=merchant[:80], source='sms',
-                  raw_message_id=raw['id'], dedupe_key='sms.' + h, note=note, created_at=now())
+                  raw_message_id=raw['id'], dedupe_key='sms.' + h, note=note, created_at=now(), bank_ref=bank_ref_of(body))
     if (bal := stated_balance(body)) and account['currency'] == parsed['currency']:
         kind, minor = bal
         if kind == 'balance' and account['kind'] not in ('credit_card', 'bnpl'):
