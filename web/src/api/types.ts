@@ -140,7 +140,8 @@ export interface WhatIf { verdict: 'ok' | 'tight' | 'no'; why: string; month_fre
 export type DebtFree = { month: string | null; months: number | null };
 export interface Advice { note?: string; emergency: { months_covered: number | null; target: Money }; steps: { title: string; why: string; amount: Money | null }[] }
 export interface Alert { level: 'info' | 'warn' | 'bad'; text: string; link: string | null; top?: boolean; overdue?: boolean; country?: string }
-export interface Home { month: MonthInsight; next_dues: Commitment[]; lookahead: Lookahead; review_count: number; alerts: Alert[] }
+export interface Home { month: MonthInsight; next_dues: Commitment[]; lookahead: Lookahead; review_count: number; alerts: Alert[];
+  countries?: { country: 'SA' | 'IN'; due: Money; cash: Money; short: Money; move: Money }[] } // per country, in its own currency: cash against the next 30 days
 export interface Statement { id: string; account_id: string; file_name: string; period_from: string; period_to: string; rows: number; imported_at: string }
 export interface Items<T> { items: T[] }
 
@@ -190,3 +191,6 @@ export interface CardView {
   rewards?: string | null; annual_fee?: Money | null; forex_markup_bp?: number | null; interest_free_days?: number | null;
 }
 export interface MerchantGroup { merchant: string; count: number; direction: 'debit' | 'credit'; totals: Money[]; last_day: string; category: string | null; account_name: string; txn_ids: string[] }
+/** /people/{kind}/{id}/lending: lends and borrows since the last settle-up, matched to what came back. open: + they owe you. */
+export interface LendLoan { txn_id: string; day: string; what: string; amount: Money; returned: Money; open: Money; repayments: { txn_id: string; day: string; amount: Money }[] }
+export interface Lending { currency: Currency; open: Money; remind_on: string | null; lent: LendLoan[]; borrowed: LendLoan[] }

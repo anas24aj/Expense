@@ -401,10 +401,24 @@ class LedgerTest(Base):
         o = signup('pics@x.com')
         c = o.ok('POST', '/api/contacts', {'name': 'Harish'})
         pic = 'data:image/jpeg;base64,' + 'A' * 400
-        self.assertEqual(o.ok('PATCH', f'/api/contacts/{c["id"]}', {'photo': pic})['photo'], pic)
+        url = o.ok('PATCH', f'/api/contacts/{c["id"]}', {'photo': pic})['photo']  # lists carry a cached URL, not the bytes
+        self.assertTrue(url.startswith(f'/api/photo/contact/{c["id"]}?v='), url)
         o.ok('PATCH', f'/api/contacts/{c["id"]}', {'photo': 'https://evil.example/x.jpg'}, status=(400,))
-        self.assertEqual(next(p for p in o.ok('GET', '/api/people')['items'] if p['id'] == c['id'])['photo'], pic)
+        self.assertEqual(next(p for p in o.ok('GET', '/api/people')['items'] if p['id'] == c['id'])['photo'], url)
+
+        def get(client, path):
+            got = {}
+            path, _, qs = path.partition('?')
+            env = {'REQUEST_METHOD': 'GET', 'PATH_INFO': path, 'QUERY_STRING': qs, 'wsgi.input': io.BytesIO(b''), 'CONTENT_LENGTH': '0',
+                   'REMOTE_ADDR': client.ip, 'HTTP_HOST': 'test.local', 'HTTP_COOKIE': '; '.join(f'{k}={v}' for k, v in client.cookies.items())}
+            body = b''.join(app(env, lambda s, h: got.update(status=int(s.split()[0]), headers=dict(h))))
+            return got['status'], got['headers'], body
+        code, headers, body = get(o, url)
+        self.assertEqual((code, headers['Content-Type'].split(';')[0], body), (200, 'image/jpeg', base64.b64decode('A' * 400)))
+        self.assertIn('private', headers['Cache-Control'])
+        self.assertEqual(get(signup('other@x.com'), url)[0], 404)  # another household never sees it
         self.assertIsNone(o.ok('PATCH', f'/api/contacts/{c["id"]}', {'photo': None})['photo'])
+        self.assertEqual(get(o, url)[0], 404)
 
     def test_contact_who_joins_sees_shared_splits(self):
         owner = signup('own@x.com')

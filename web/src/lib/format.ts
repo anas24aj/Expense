@@ -35,7 +35,7 @@ export function acctLabel(a: { institution?: string | null; name?: string | null
   const bank = (a.institution || '').trim(), name = (a.name || '').trim();
   const brand = bank.split(/\s+/)[0]?.toLowerCase() || '';
   const base = name && (!bank || name.toLowerCase().split(/\s+/).includes(brand)) ? name : bank;
-  if (a.last4) return `${base} ··${a.last4}`;
+  if (a.last4) return base.includes(a.last4) ? base : `${base} ··${a.last4}`;  // "Axis 8138" not "Axis 8138 ··8138"
   return !name || base === name || base.toLowerCase().includes(name.toLowerCase()) ? base : `${base} · ${name}`;
 }
 

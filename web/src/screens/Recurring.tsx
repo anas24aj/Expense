@@ -22,7 +22,7 @@ const mine = (c: Commitment): M => ({ ...c.amount, minor: c.amount.minor - c.sha
 const country = (c: Commitment) => c.country || (c.amount.currency === 'INR' ? 'IN' : 'SA');
 
 /** Every recurring payment, by who it is for, with its share and whether the others paid; the monthly total feeds Plan. */
-export default function RecurringPage() {
+export default function RecurringPage({ embedded }: { embedded?: boolean }) {
   const q = useApi<{ items: Commitment[] }>('/commitments');
   const detect = useApi<{ items: DetectedCommitment[] }>('/commitments/detect');
   const plan = useApi<MonthPlan>('/insights/plan');
@@ -41,8 +41,9 @@ export default function RecurringPage() {
   const sugg = detect.data?.items || [];
   const byCountry = (code: string) => sumByCurrency(all.filter(c => country(c) === code).map(c => perMonth(c, mine(c))));
   const months = plan.data?.months.map(m => monthLabel(m.month)).join('/') || 'this and next month’s';
-  return (
-    <Page title="Recurring" trail={<button className="icon-btn" onClick={() => setCreating(true)} aria-label="Add a recurring payment"><Icon name="plus" /></button>}>
+  const addBtn = <button className="icon-btn" onClick={() => setCreating(true)} aria-label="Add a recurring payment"><Icon name="plus" /></button>;
+  const body = (
+    <>
       {q.isLoading ? <PageSkeleton /> : q.error ? <ErrorCard error={q.error} retry={q.refetch} /> : (
         <div className="grid-desktop stack">
           {sugg.length > 0 && (
@@ -104,8 +105,11 @@ export default function RecurringPage() {
       </Sheet>
       <CommitmentSheet open={creating} onClose={() => setCreating(false)} />
       {editing && <CommitmentSheet open edit={editing} onClose={() => setEditing(null)} />}
-    </Page>
+    </>
   );
+  // in Plan (owner's Option B) it is a section; /recurring still opens it as its own page
+  return embedded ? <div className="stack"><div className="between"><span className="caption" style={{ marginLeft: 4 }}>Rent, bills, subscriptions, EMIs, family</span>{addBtn}</div>{body}</div>
+    : <Page title="Recurring" trail={addBtn}>{body}</Page>;
 }
 
 function Detail({ c, forWho, from, onEdit, onDone }: { c: Commitment; forWho?: string; from: string | null; onEdit: () => void; onDone: () => void }) {

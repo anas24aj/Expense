@@ -7,11 +7,12 @@ import {
   AmountInput, Avatar, Chip, ErrorCard, Field, Icon, List, ListRow, Meter, MiniBars, Money, Page, PageSkeleton, ProgressRing, Section, Segmented, Sheet, Tile, Toggle, useToast, Waterfall,
 } from '../ui';
 import { PersonAvatar } from './People';
+import RecurringPage from './Recurring';
 
 
-type Sec = 'this' | 'next' | 'year' | 'funds';
-const SECS: { value: Sec; label: string }[] = [{ value: 'this', label: 'This month' }, { value: 'next', label: 'Next month' }, { value: 'year', label: 'Year' }, { value: 'funds', label: 'Set-asides' }];
-const HASH_SEC: Record<string, Sec> = { '#debts': 'year', '#lookahead': 'year', '#funds': 'funds', '#month': 'this' };
+type Sec = 'this' | 'next' | 'year' | 'funds' | 'recurring';
+const SECS: { value: Sec; label: string }[] = [{ value: 'this', label: 'This month' }, { value: 'next', label: 'Next month' }, { value: 'year', label: 'Year' }, { value: 'funds', label: 'Set-asides' }, { value: 'recurring', label: 'Recurring' }];
+const HASH_SEC: Record<string, Sec> = { '#debts': 'year', '#lookahead': 'year', '#funds': 'funds', '#month': 'this', '#recurring': 'recurring' };
 
 /** Plan in four parts: this month and next (salary minus what is due → left over or short), the year (12 months of
  * the same gap, loans and cards, "can I afford it") and the set-asides (funds and where spare money goes). */
@@ -30,7 +31,7 @@ export default function PlanPage() {
         {(sec === 'this' || sec === 'next') && <>
           <div className="span-2"><MonthPlanner index={sec === 'next' ? 1 : 0} /></div>
           <List className="span-2">
-            <ListRow to="/recurring" icon={<Tile icon="repeat" color="#af52de" />} title="Recurring payments" sub="Rent, bills, subscriptions, EMIs, family: all feed this plan"
+            <ListRow to="/plan?s=recurring" icon={<Tile icon="repeat" color="#af52de" />} title="Recurring payments" sub="Rent, bills, subscriptions, EMIs, family: all feed this plan"
               end={commits.data ? sumByCurrency(commits.data.items.filter(c => c.cycle_months).map(c => ({ ...c.amount, minor: Math.round(c.amount.minor / c.cycle_months) }))).map(m => fmt(m, { compact: true })).join(' + ') + '/mo' : undefined} />
             <ListRow to="/payoff" icon={<Tile icon="target" color="#ff453a" />} title="Debt-free plan" sub="Months to clear the cards, then the loans" />
           </List>
@@ -40,6 +41,7 @@ export default function PlanPage() {
           <Debts />
           <Afford />
         </>}
+        {sec === 'recurring' && <div className="span-2"><RecurringPage embedded /></div>}
         {sec === 'funds' && <>
           <Funds />
           <AdviceCard />

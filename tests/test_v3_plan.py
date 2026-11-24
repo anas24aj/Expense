@@ -248,7 +248,7 @@ class PlanTest(unittest.TestCase):
         self.ok('POST', '/commitments', {'name': 'STC', 'kind': 'bill', 'amount_minor': 200_00, 'currency': 'SAR', 'next_due': engine.add_months(self.today, -1)[:8] + '01'})
         self.txn(100_00, 'debit', 'PANDA')
         h = self.ok('GET', '/insights/home')
-        self.assertEqual(set(h), {'month', 'next_dues', 'lookahead', 'review_count', 'alerts'})
+        self.assertEqual(set(h), {'month', 'next_dues', 'lookahead', 'review_count', 'alerts', 'countries'})
         self.assertEqual(len(h['lookahead']['months']), 6)
         self.assertEqual(h['review_count'], 1)  # PANDA has no meaning yet
         self.assertEqual(h['next_dues'][0]['status'], 'overdue')

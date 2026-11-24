@@ -18,16 +18,18 @@ import { AccountPage, AccountsPage, CoveragePage } from './screens/Accounts';
 import InstallPage from './screens/Install';
 import { AssetPage, ClaudePage, DevicesPage, HouseholdPage, ImportPage, MorePage, ProfilePage, SettingsPage } from './screens/More';
 
-// Five tabs (iOS and Material guidance): Home, Activity, Recurring, Plan and Wealth (assets & liabilities). People, trips,
-// More and settings open from Home (its tiles and the top-right profile button).
+// Four tabs (owner's Option B): Home, Activity, Plan, People. Wealth (accounts, loans, assets) opens from Home's country cards
+// and net-worth line; Recurring lives in Plan; the profile button opens More. The sidebar adds the screens tabs reach indirectly.
 const TABS = [
-  { to: '/', label: 'Home', icon: 'home', also: ['/more', '/people', '/trips', '/install'] },
+  { to: '/', label: 'Home', icon: 'home', also: ['/more', '/trips', '/install', '/wealth', '/accounts', '/assets', '/money'] },
   { to: '/activity', label: 'Activity', icon: 'activity', also: ['/month'] },
-  { to: '/recurring', label: 'Recurring', icon: 'repeat', also: [] as string[] },
-  { to: '/plan', label: 'Plan', icon: 'plan', also: ['/payoff'] },
-  { to: '/wealth', label: 'Wealth', icon: 'chart', also: ['/accounts', '/assets', '/money'] },
+  { to: '/plan', label: 'Plan', icon: 'plan', also: ['/payoff', '/recurring'] },
+  { to: '/people', label: 'People', icon: 'people', also: [] as string[] },
 ];
-const SIDE_EXTRA = [{ to: '/people', label: 'People', icon: 'people' }, { to: '/trips', label: 'Trips', icon: 'plane' }];
+const SIDE_EXTRA = [
+  { to: '/wealth', label: 'Wealth', icon: 'chart' }, { to: '/accounts', label: 'Accounts', icon: 'bank' },
+  { to: '/money', label: 'Money flow', icon: 'transfer' }, { to: '/trips', label: 'Trips', icon: 'plane' }, { to: '/more', label: 'More', icon: 'more' },
+];
 const tabOf = (path: string) => Math.max(0, TABS.findIndex((t, i) => (i === 0 ? path === '/' : [t.to, ...t.also].some(p => path.startsWith(p)))));
 
 function Shell({ me, children }: { me: Me; children: React.ReactNode }) {

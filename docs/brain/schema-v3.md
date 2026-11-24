@@ -81,6 +81,7 @@ liabilities.profit_method reducing|flat (default reducing)   -- flat: a Murabaha
 account_borrowers(id, household_id, account_id, member_id|contact_id, from_day, to_day, purpose lend|support, created_at)   -- "someone else used this card", kept as a rule; 009
 assets.kind += home   -- a rented home: no purchase or verdict; details.auto_tag {currency, country, categories {category: cost_type | {cost_type, from?}}, from?}, details.fund_id (its rent pot), details.photo (data URL < 90 KB)
 trip_txns.status += excluded   -- taken off a trip it would count on by its dates
+members.photo, contacts.photo   -- no change (2026-11-24): still data URLs; the API now serves them at /api/photo/{member|contact}/{id} and returns that URL
 ```
 
 ## Why this fixes the complaints

@@ -597,7 +597,8 @@ def home(req, ctx):
     la = lookahead(ctx, 6, dues=True)
     commits = sorted((plan.commitment_json(c, ctx) for c in ctx['commits']), key=lambda c: c['next_due'])
     alerts = []
-    for c in overview.cash_vs_due(ctx):  # cash in the accounts against the next 30 days: at the top of Home
+    countries = overview.cash_vs_due(ctx)  # cash in the accounts against the next 30 days: the country cards and top alerts
+    for c in countries:
         if c['short']['minor']:
             move = f", move {engine.fmt(c['move']['minor'], ctx['cur'])}" if c['country'] != 'SA' else f", short {engine.fmt(c['short']['minor'], c['due']['currency'])}"
             alerts.append({'level': 'bad', 'top': True, 'country': c['country'], 'link': '/plan',
@@ -617,7 +618,7 @@ def home(req, ctx):
     alerts += card_alerts(ctx)
     alerts += missed
     return {'month': m, 'next_dues': [c for c in commits if c['status'] != 'paid'][:5], 'lookahead': la,
-            'review_count': review_count(ctx), 'alerts': alerts}
+            'review_count': review_count(ctx), 'alerts': alerts, 'countries': countries}
 
 
 @route('GET', '/api/insights/month')

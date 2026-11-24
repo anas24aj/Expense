@@ -45,7 +45,7 @@ Member: `{id, display_name, relation, role, user_id|null, email|null}`. Contact:
 ## Ledger (`api/ledger.py`)
 | GET | /accounts | → `{items: [Account]}` Account: `{id, kind, institution, name, currency, country, last4, owner_member_id, visibility, balance: Money|null, balance_at, credit_limit: Money|null, used_pct|null, due_day, statement_day, rate_bp, archived}` |
 | POST/PATCH/DELETE | /accounts, /accounts/{id} | create/update/archive |
-| PATCH | /members/{id}, /contacts/{id} `photo` | small profile photo: `data:image/jpeg|png|webp;base64,…` under 64 KB, or null. Remote URLs are refused. Returned as `photo` on members, contacts and /people |
+| PATCH | /members/{id}, /contacts/{id} `photo` | small profile photo: `data:image/jpeg|png|webp;base64,…` under 64 KB, or null. Remote URLs are refused. Returned as `photo` on members, contacts and /people as a URL, `/api/photo/{member|contact}/{id}?v=<hash>` (GET: the image, household only, `Cache-Control: private, immutable`), or null |
 | POST | /accounts/{id}/used-by | `{person:{kind,id}, from, to, purpose?}`: every debit on the account in the dates becomes that person's (`lend` for contacts, `support` for members) → `{account_id, tagged}` |
 | GET | /transactions | query `month, account_id, category, purpose, member_id, q, review=1, limit, before` → `{items: [Txn], next_before}` |
 | GET | /transactions/{id} | → Txn + `{raw: sender/body|null, links: [...], splits: [...], claim|null}` |
@@ -84,7 +84,7 @@ Pipeline per message: parse.py → account match (last4/sender) or auto-create a
 | GET | /insights/lookahead?months=12 | `{months: [{month, income, commitments, funds, everyday, people: Money, free, warnings}], debt_free: {month|null, months|null}, interest_per_month: Money, people_open: [{person: {kind, id, name}, open: Money, remind_on}]}`. `people`: open lending balances with a reminder in that month (overdue ones in this month), + coming back / − to pay, already in `free`. Undated balances are only listed in `people_open`. |
 | GET | /insights/whatif?amount_minor=&currency=&pay=cash|card|emi&months= | `{verdict: ok|tight|no, why, month_free_after, debt_free_before, debt_free_after, delay_months, extra_interest}` |
 | GET | /insights/advice | `{emergency: {months_covered, target: Money}, steps: [{title, why, amount: Money|null}]}` |
-| GET | /insights/home | one call for the Home screen: `{month (as above), next_dues: [Commitment ×5], lookahead (6 months), review_count, alerts: [{level, text, link}]}` |
+| GET | /insights/home | one call for the Home screen: `{month (as above), next_dues: [Commitment ×5], lookahead (6 months), review_count, alerts: [{level, text, link}], countries: [{country SA|IN, due, cash, short, move}]}` (countries: cash in the accounts against the next 30 days, each in its own currency) |
 
 ## MCP (`api/mcp.py`)
 JSON-RPC 2.0 over POST (`initialize`, `tools/list`, `tools/call`, `ping`). Tools read the same functions as the API:

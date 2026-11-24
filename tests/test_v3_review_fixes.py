@@ -124,7 +124,10 @@ class ReviewFixesTest(test_v3_plan.PlanTest):
         due = engine.add_months(self.today, 1) if self.today[8:] > '27' else self.today[:8] + '28'
         self.ok('POST', '/commitments', {'name': 'Umma', 'kind': 'support', 'amount_minor': 60000_00, 'currency': 'INR', 'cycle_months': 1,
                                          'next_due': min(due, engine.add_months(self.today, 1)), 'country': 'IN'})
-        top = [a for a in self.ok('GET', '/insights/home')['alerts'] if a.get('top')]
+        h = self.ok('GET', '/insights/home')
+        top = [a for a in h['alerts'] if a.get('top')]
+        india = {c['country']: c for c in h['countries']}['IN']  # Home's country card: rupees only, nothing converted
+        self.assertEqual((india['cash'], india['due'], india['short']), ({'minor': 10000_00, 'currency': 'INR'}, {'minor': 60000_00, 'currency': 'INR'}, {'minor': 50000_00, 'currency': 'INR'}))
         self.assertEqual(len(top), 1)
         self.assertEqual(top[0]['country'], 'IN')
         self.assertIn('Due in 30 days INR 60,000, in accounts INR 10,000, move SAR 2,000', top[0]['text'])  # ₹50,000 at 25

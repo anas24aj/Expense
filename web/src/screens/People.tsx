@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
 import { useApi, useWrite } from '../api/client';
-import type { Contact, HouseholdFull, Member, Money as M, Person, PersonLedger, SharedSpend, Txn } from '../api/types';
+import type { Contact, HouseholdFull, LendLoan, Lending, Member, Money as M, Person, PersonLedger, SharedSpend, Txn } from '../api/types';
 import { fmt, shortDate, sumByCurrency } from '../lib/format';
 import {
   Avatar, Chip, EmptyState, ErrorCard, Field, Icon, List, ListRow, Meter, Money, Monies, Page, PageSkeleton, Section, Segmented, Sheet, Toggle, useToast,
@@ -100,6 +100,8 @@ export function PersonPage() {
               <Meter pct={((p.support_month?.minor || 0) / Math.max(1, p.support_plan.minor)) * 100} color="var(--green-fill)" />
             </div>}
           </section>
+
+          <LendingView kind={kind} id={id} name={first(p.name)} />
 
           <div className="span-2"><Segmented label="Show" value={tab} onChange={setTab} options={[
             { value: 'shared', label: `Shared spends ${d.shared.length}` }, { value: 'money', label: `Money sent ${d.sent.length + d.received.length}` }]} /></div>
@@ -321,3 +323,42 @@ function AddContactSheet({ open, onClose }: { open: boolean; onClose: () => void
   );
 }
 
+/** Money lent and borrowed with one person since the last settle-up, each matched to what came back, and when to expect it. */
+function LendingView({ kind, id, name }: { kind: string; id: string; name: string }) {
+  const q = useApi<{ items: Lending[] }>(`/people/${kind}/${id}/lending`);
+  const remind = useWrite<{ currency: string; on: string | null }>('PUT', `/people/${kind}/${id}/remind`);
+  const toast = useToast();
+  const items = (q.data?.items || []).filter(x => x.open.minor || x.lent.length || x.borrowed.length);
+  if (!items.length) return null;
+  const row = (l: LendLoan, theirs: boolean) => (
+    <ListRow key={l.txn_id} title={l.what} chevron={false}
+      sub={<>{shortDate(l.day)} · {theirs ? 'lent' : 'borrowed'} <Money m={l.amount} />{l.returned.minor ? <> · back <Money m={l.returned} /></> : null}</>}
+      end={l.open.minor ? <span className={theirs ? 'pos' : 'neg'}><Money m={l.open} /></span> : <span className="badge green"><Icon name="check" size={12} />Back</span>}
+      endSub={l.open.minor ? 'open' : undefined} />
+  );
+  return (
+    <div className="span-2"><Section title="Lending">
+      {items.map(x => {
+        const theirs = x.open.minor > 0;
+        return (
+          <div key={x.currency} className="stack-sm">
+            <div className="glass card stack-sm">
+              <div className="between"><span className="caption">{!x.open.minor ? 'All back' : theirs ? `${name} has to return` : `You have to return`}</span>
+                <b className={`num ${theirs ? 'pos' : x.open.minor ? 'neg' : ''}`}><Money m={{ ...x.open, minor: Math.abs(x.open.minor) }} /></b></div>
+              {x.open.minor !== 0 && <Field label={theirs ? 'Expect it back on' : 'Pay it back on'}>
+                <span className="row-flex">
+                  <input className="input" type="date" value={x.remind_on || ''} onChange={async e => {
+                    await remind.mutateAsync({ currency: x.currency, on: e.target.value || null });
+                    toast(e.target.value ? `Reminder set: ${shortDate(e.target.value)} (shows in the look-ahead)` : 'Reminder cleared');
+                  }} />
+                  {x.remind_on && <button className="link-btn" onClick={async () => { await remind.mutateAsync({ currency: x.currency, on: null }); toast('Reminder cleared'); }}>Clear</button>}
+                </span>
+              </Field>}
+            </div>
+            {(x.lent.length > 0 || x.borrowed.length > 0) && <List>{[...x.lent.map(l => row(l, true)), ...x.borrowed.map(l => row(l, false))]}</List>}
+          </div>
+        );
+      })}
+    </Section></div>
+  );
+}

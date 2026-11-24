@@ -1093,6 +1093,7 @@ export function SettingsPage({ me }: { me: Me }) {
               </Field>
             </div>
           </Section>
+          <PeoplePhotos />
         </>
       )}
       <AddSalarySheet me={me} open={addingPay} onClose={() => setAddingPay(false)} />
@@ -1147,5 +1148,21 @@ function AddSalarySheet({ me, open, onClose }: { me: Me; open: boolean; onClose:
         <button className="btn block" disabled={!(Number(amount) > 0) || !/^\d{4}-\d\d$/.test(month) || add.isPending} onClick={save}>Save</button>
       </div>
     </Sheet>
+  );
+}
+
+/** Everyone's photo in one place: upload or pick an image; initials show until one is set. Seen only by this household. */
+function PeoplePhotos() {
+  const hh = useApi<HouseholdFull>('/households/current').data;
+  if (!hh) return null;
+  const people = [...hh.members.map(m => ({ key: `m${m.id}`, name: m.display_name, photo: m.photo, path: `/members/${m.id}` })),
+    ...hh.contacts.map(c => ({ key: `c${c.id}`, name: c.name, photo: c.photo, path: `/contacts/${c.id}` }))];
+  return (
+    <Section title="People’s photos">
+      <div className="glass card stack">
+        {people.map(p => <div key={p.key} className="between" style={{ flexWrap: 'wrap', rowGap: 8 }}><b style={{ minWidth: 0 }}>{p.name}</b><PhotoField name={p.name} photo={p.photo} path={p.path} /></div>)}
+        <span className="footnote">Only your household sees these.</span>
+      </div>
+    </Section>
   );
 }

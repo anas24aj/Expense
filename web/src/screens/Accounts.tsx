@@ -32,7 +32,7 @@ function AccountLine({ a }: { a: Account }) {
       <AccountTile a={a} />
       <div className="body">
         <div className="title">{acctLabel(a)}</div>
-        <div className="sub">{card ? (!a.balance ? KIND_LABEL[a.kind]?.replace(/s$/, '') : owed(a) ? <>Owed now{due ? ` · due ${due}` : ' · due date not set'}</> : 'Nothing owed') : a.name !== a.institution ? a.name : KIND_LABEL[a.kind]?.replace(/s$/, '')}</div>
+        <div className="sub">{card ? (!a.balance ? KIND_LABEL[a.kind]?.replace(/s$/, '') : owed(a) ? <>Owed now{due ? ` · due ${due}` : ' · due date not set'}</> : 'Nothing owed') : a.name !== a.institution && !acctLabel(a).includes(a.name) ? a.name : KIND_LABEL[a.kind]?.replace(/s$/, '')}</div>
       </div>
       <div className="end">
         {!a.balance ? <span className="amt muted" style={{ fontWeight: 400, fontSize: 14 }}>No balance yet</span>
@@ -99,11 +99,10 @@ export function AccountsPage() {
       {q.isLoading || nw.isLoading ? <PageSkeleton /> : q.error ? <ErrorCard error={q.error} retry={q.refetch} /> : (
         <>
           {nw.data && (
-            <div className="glass card grid-3" aria-label="Net worth">
-              <div className="stat"><span className="k">Net worth</span><span className={`v ${nw.data.net.minor < 0 ? 'neg' : ''}`}><Money m={nw.data.net} compact /></span></div>
-              <div className="stat"><span className="k">Own</span><span className="v"><Money m={nw.data.assets} compact /></span></div>
-              <div className="stat"><span className="k">Owe</span><span className="v neg"><Money m={nw.data.liabilities} compact /></span></div>
-            </div>
+            <Link to="/wealth" className="glass card between" style={{ color: 'inherit' }} aria-label="Net worth combined, open wealth">
+              <span className="caption">Net worth, combined in {nw.data.currency} at 1 SAR = ₹{nw.data.fx.SAR_INR.toFixed(2)}</span>
+              <b className={`num ${nw.data.net.minor < 0 ? 'neg' : ''}`}>{fmt(nw.data.net, { compact: true })}</b>
+            </Link>
           )}
           {needs > 0 && <GapsAlert n={needs} />}
           {codes.map(code => {

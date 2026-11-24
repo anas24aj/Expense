@@ -2,7 +2,7 @@ import { Link, Navigate } from 'react-router-dom';
 import { useApi } from '../api/client';
 import type { Account, Commitment, Home, HouseholdFull, Items, MonthPlan, NetWorth, Payoff, Settings, Statement, Trip } from '../api/types';
 import { dueLabel, fmt, monthLabel, today } from '../lib/format';
-import { ErrorCard, Icon, InstallBanner, List, ListRow, MiniBars, Money, PageSkeleton, Page, Section, Sparkline, StatusBadge, Tile } from '../ui';
+import { ErrorCard, Icon, InstallBanner, List, ListRow, MiniBars, Money, Monies, PageSkeleton, Page, Section, Sparkline, StatusBadge, Tile } from '../ui';
 import { DebtFreeLine } from './Month';
 
 export const KIND_ICON: Record<string, [string, string]> = {
@@ -77,7 +77,8 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
   const top6 = (m.trend || []).slice(-6), avg = top6.length ? top6.reduce((a, t) => a + t.spent.minor, 0) / top6.length / 100 : 0;
   const money = (v: number) => fmt({ minor: Math.round(v * 100), currency: m.currency }, { compact: true });
   if (setup && !hasAccounts && !m.spent.minor && !m.income.minor) return <div className="stack"><GetStarted steps={setup} /></div>;
-  const countries = n.countries.filter(c => c.code !== 'OTHER' || c.assets.minor || c.liabilities.minor);
+  const ORDER = ['SA', 'IN', 'OTHER'];
+  const countries = n.countries.filter(c => c.code !== 'OTHER' || c.assets.minor || c.liabilities.minor).sort((a, b) => ORDER.indexOf(a.code) - ORDER.indexOf(b.code));
   return (
     <div className="grid-desktop stack">
       {h.alerts.filter(a => a.top).map((a, i) => (  // cash in the accounts won't cover the next 30 days
@@ -88,24 +89,39 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
       <div className="span-2"><InstallBanner /></div>
       {setup && <div className="span-2"><GetStarted steps={setup} /></div>}
 
-      <Link to="/wealth" className="glass hero span-2" style={{ color: 'inherit' }} aria-label="Net worth, open assets and liabilities">
-        <div className="between"><span className="hero-label">Net worth</span><Icon name="chevR" className="chev" size={14} /></div>
-        <div className={`hero-amount ${n.net.minor < 0 ? 'neg' : ''}`}>{fmt(n.net)}</div>
-        <div className="grid-2" style={{ marginTop: 10 }}>
-          <div className="stat"><span className="k">You own</span><span className="v"><Money m={n.assets} /></span></div>
-          <div className="stat"><span className="k">You owe</span><span className="v neg"><Money m={n.liabilities} /></span></div>
-        </div>
-        {n.history && n.history.length > 1 && <div style={{ marginTop: 10 }}>
-          <Sparkline values={n.history.map(x => x.net.minor / 100)} format={money} label="Net worth at each month end" />
-          <span className="footnote">Last {n.history.length} month ends · {fmt(n.history[0].net, { compact: true })} → {fmt(n.history[n.history.length - 1].net, { compact: true })}</span>
+      {countries.map(c => {  // one card per country, each in its own currency: Saudi first
+        const cash = h.countries?.find(x => x.country === c.code);
+        const spent = m.spent_by_currency?.find(x => x.currency === c.currency);
+        return (
+          <Link key={c.code} to={`/wealth#${c.code}`} className="glass card country-card" style={{ color: 'inherit' }} aria-label={`${FLAG[c.code][1]}: open wealth`}>
+            <div className="between"><span className="card-title" style={{ margin: 0 }}>{FLAG[c.code][0]} {FLAG[c.code][1]}</span><Icon name="chevR" className="chev" size={14} /></div>
+            <div className={`hero-amount ${c.net.minor < 0 ? 'neg' : ''}`} style={{ fontSize: 34 }}><Money m={c.net} /></div>
+            <span className="caption">Net worth · own <Money m={c.assets} compact /> · owe <span className="neg"><Money m={c.liabilities} compact /></span></span>
+            {cash && <div className="grid-2" style={{ marginTop: 10 }}>
+              <div className="stat"><span className="k">Cash now</span><span className="v"><Money m={cash.cash} compact /></span></div>
+              <div className="stat"><span className="k">Due in 30 days</span><span className="v"><Money m={cash.due} compact /></span></div>
+            </div>}
+            <div className="between" style={{ marginTop: 8 }}>
+              {cash && (cash.short.minor ? <span className="badge red">Short <Money m={cash.short} compact /></span> : <span className="badge green"><Icon name="check" size={12} />Covered</span>)}
+              {spent && <span className="caption">Spent this month <Money m={spent} compact /></span>}
+            </div>
+          </Link>
+        );
+      })}
+
+      <Link to="/wealth" className="glass card span-2" style={{ color: 'inherit' }} aria-label="Net worth combined, open wealth">
+        <div className="between"><span className="caption">Net worth, combined in {n.currency} at 1 SAR = ₹{n.fx.SAR_INR.toFixed(2)}</span>
+          <span className="row-flex"><b className={`num ${n.net.minor < 0 ? 'neg' : ''}`}>{fmt(n.net, { compact: true })}</b><Icon name="chevR" className="chev" size={14} /></span></div>
+        {n.history && n.history.length > 1 && <div style={{ marginTop: 8 }}>
+          <Sparkline values={n.history.map(x => x.net.minor / 100)} format={money} label="Combined net worth at each month end" />
+          <span className="footnote">Last {n.history.length} month ends, combined the same way</span>
         </div>}
       </Link>
-
 
       <Link to={`/month/${m.month}`} className="glass card span-2" style={{ color: 'inherit' }} aria-label={`${monthLabel(m.month, true)} overview`}>
         <div className="between"><span className="card-title" style={{ margin: 0 }}>{monthLabel(m.month, true)}</span><Icon name="chevR" className="chev" size={14} /></div>
         <div className="between" style={{ marginTop: 6, alignItems: 'baseline' }}>
-          <div><span className="caption">Spent </span><b className="num" style={{ font: '700 30px var(--font-display)', letterSpacing: '-.02em' }}>{fmt(m.spent)}</b></div>
+          <div><span className="caption">Spent </span><b className="num" style={{ font: '700 26px var(--font-display)', letterSpacing: '-.02em' }}>{m.spent_by_currency?.length ? <Monies items={m.spent_by_currency} /> : fmt(m.spent)}</b></div>
           {m.last_month && <span className="caption">{monthLabel(m.last_month.month)} <Money m={m.last_month.spent} compact /></span>}
         </div>
         {top6.length > 1 && <div style={{ marginTop: 8 }}>
@@ -117,21 +133,8 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
               <div className="meter"><i style={{ width: `${Math.max(2, 100 * c.amount.minor / topMax)}%` }} /></div></div>
           ))}
         </div>
-        <p className="caption" style={{ marginTop: 8 }}>Income <Money m={m.income} compact />{m.saved ? <> · saved <Money m={m.saved} compact /></> : null}{m.loss && m.loss.total.minor ? <> · <span className="neg">lost <Money m={m.loss.total} compact /></span></> : null} · all categories</p>
+        <p className="caption" style={{ marginTop: 8 }}>Income <Money m={m.income} compact />{m.saved ? <> · saved <Money m={m.saved} compact /></> : null}{m.loss && m.loss.total.minor ? <> · <span className="neg">lost <Money m={m.loss.total} compact /></span></> : null} · all categories · trend and categories in {m.currency}, converted at the same rate</p>
       </Link>
-
-      <section className="glass card span-2" aria-label="Saudi and India">
-        <div className="split">
-          {countries.map(c => (
-            <Link key={c.code} to={`/accounts#${c.code}`} className="split-col" style={{ color: 'inherit' }}>
-              <div className="card-title">{FLAG[c.code][0]} {FLAG[c.code][1]}</div>
-              <div className="stat"><span className="k">Net</span><span className={`v ${c.net.minor < 0 ? 'neg' : ''}`}><Money m={c.net} compact /></span></div>
-              <span className="caption">Own <Money m={c.assets} compact /> · Owe <Money m={c.liabilities} compact /></span>
-            </Link>
-          ))}
-        </div>
-        <p className="footnote" style={{ marginTop: 10 }}>Each country in its own currency. Together in SAR at 1 SAR = ₹{n.fx.SAR_INR.toFixed(2)}.</p>
-      </section>
 
       <section className="glass card span-2" aria-label="This month and next">
         <div className="between"><span className="card-title" style={{ margin: 0 }}>Expected</span>

@@ -1,4 +1,5 @@
 import { ReactNode, useId, useState } from 'react';
+import './sankey.css';
 
 /** Small SVG chart kit: animated in CSS (styles.css "charts"), theme-aware through CSS variables, no library. */
 export type ChartItem = { label: string; value: number; color?: string };
@@ -230,5 +231,52 @@ export function OwnOweBar({ own, owe, ownLabel, oweLabel }: { own: number; owe: 
       </div>
       <div className="between caption"><span>Own <b className="pos">{ownLabel}</b></span><span>Owe <b className="neg">{oweLabel}</b></span></div>
     </div>
+  );
+}
+
+export type SankeyNode = { key: string; name: string; rank?: number };
+export type SankeyLink = { id: string; from: SankeyNode; to: SankeyNode; value: number; text?: string };
+
+/** Flow diagram for ONE unit (one currency): sources left, targets right, band thickness = value. Never mix currencies in one call. Lower `rank` sorts first. */
+export function Sankey({ links, format = plain, onSelect, label = 'Money flow' }: { links: SankeyLink[]; format?: (v: number) => string; onSelect?: (id: string) => void; label?: string }) {
+  const w = 320, bx = 104, bw = 8, rx = w - 104 - bw, gap = 8, minH = 24, H = 200;
+  const side = (pick: (l: SankeyLink) => SankeyNode) => {
+    const m = new Map<string, { n: SankeyNode; v: number }>();
+    for (const l of links) m.set(pick(l).key, { n: pick(l), v: (m.get(pick(l).key)?.v || 0) + l.value });
+    return [...m.values()].sort((a, b) => (a.n.rank ?? 9) - (b.n.rank ?? 9) || b.v - a.v);
+  };
+  const L = side(l => l.from), R = side(l => l.to);
+  const total = links.reduce((s, l) => s + l.value, 0) || 1;
+  const scale = (H - gap * (Math.max(L.length, R.length) - 1)) / total;
+  const place = (col: typeof L) => { let y = 0; return new Map(col.map((c, i) => { const h = Math.max(minH, c.v * scale), p = { y, h, i, v: c.v, n: c.n, used: 0 }; y += h + gap; return [c.n.key, p]; })); };
+  const lp = place(L), rp = place(R);
+  const h = Math.max(...[...lp.values(), ...rp.values()].map(p => p.y + p.h));
+  const cut = (s: string) => (s.length > 13 ? s.slice(0, 12) + '…' : s);
+  const bands = links.map(l => {
+    const a = lp.get(l.from.key)!, b = rp.get(l.to.key)!, t = Math.max(1.5, l.value * scale);
+    const y0 = a.y + a.used, y1 = b.y + b.used;
+    a.used += t; b.used += t;
+    const mx = (bx + bw + rx) / 2, x0 = bx + bw;
+    return { l, color: CHART_COLORS[a.i % CHART_COLORS.length], d: `M${x0},${y0}C${mx},${y0} ${mx},${y1} ${rx},${y1}V${y1 + t}C${mx},${y1 + t} ${mx},${y0 + t} ${x0},${y0 + t}Z` };
+  });
+  return (
+    <svg className="ch sankey" viewBox={`0 0 ${w} ${h}`} role="img"
+      aria-label={`${label}: ${links.map(l => `${l.from.name} to ${l.to.name} ${l.text || format(l.value)}`).join(', ')}`}>
+      {bands.map(({ l, d, color }) => (
+        <path key={l.id + l.from.key + l.to.key} className="sk-band" d={d} fill={color} onClick={onSelect ? () => onSelect(l.id) : undefined} style={{ cursor: onSelect ? 'pointer' : undefined }}>
+          <title>{`${l.from.name} → ${l.to.name}: ${l.text || format(l.value)}`}</title>
+        </path>
+      ))}
+      {[...lp.values()].map(p => <g key={p.n.key}>
+        <rect x={bx} y={p.y} width={bw} height={p.h} rx={2} fill={CHART_COLORS[p.i % CHART_COLORS.length]} />
+        <text x={bx - 5} y={p.y + p.h / 2 - 1} textAnchor="end" style={{ fontWeight: 700, fill: 'var(--text)' }}>{cut(p.n.name)}</text>
+        <text x={bx - 5} y={p.y + p.h / 2 + 11} textAnchor="end">{format(p.v)}</text>
+      </g>)}
+      {[...rp.values()].map(p => <g key={p.n.key}>
+        <rect x={rx} y={p.y} width={bw} height={p.h} rx={2} fill="var(--text-2)" />
+        <text x={rx + bw + 5} y={p.y + p.h / 2 - 1} style={{ fontWeight: 700, fill: 'var(--text)' }}>{cut(p.n.name)}</text>
+        <text x={rx + bw + 5} y={p.y + p.h / 2 + 11}>{format(p.v)}</text>
+      </g>)}
+    </svg>
   );
 }

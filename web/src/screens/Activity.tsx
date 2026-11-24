@@ -552,9 +552,16 @@ export function ReviewPage() {
                 </div>
                 <span className="num" style={{ fontWeight: 600 }}><Monies items={g.totals} /></span>
               </div>
+              {g.merchant && g.direction !== 'credit' && g.category && g.category !== 'Uncategorized' && (  // our guess: confirm it in one tap
+                <div className="row-flex" role="group" aria-label={`Confirm ${g.merchant}`}>
+                  <button type="button" className="btn small" style={{ flex: 1 }} onClick={() => answer(g, { label: g.category!, category: g.category!, purpose: 'spend' })}>
+                    <Icon name="check" size={16} />Yes, all {g.count}: {g.category}</button>
+                  <button type="button" className="btn small secondary" onClick={() => setDone(d => [...d, g.merchant])}>Skip</button>
+                </div>
+              )}
               {g.merchant ? (
                 <div className="chips wrap" role="group" aria-label={`Sort ${g.merchant}`}>
-                  {answers(g).map(a => <button key={a.label} type="button" className="chip" onClick={() => answer(g, a)}>{a.label}</button>)}
+                  {answers(g).filter(a => !(g.direction !== 'credit' && a.category === g.category)).map(a => <button key={a.label} type="button" className="chip" onClick={() => answer(g, a)}>{a.label}</button>)}
                   <button type="button" className="chip" onClick={() => setMore(g)}>More…<Icon name="chevD" /></button>
                 </div>
               ) : <Link to="/activity?review=1" className="caption">Open them one by one in Activity</Link>}

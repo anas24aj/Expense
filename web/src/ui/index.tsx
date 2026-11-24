@@ -6,7 +6,7 @@ import { fmt, monthLabel } from '../lib/format';
 import { Icon } from './Icon';
 
 export { Icon, Tile, CategoryTile, Avatar, brandOf, logoOf, BrandTile } from './Icon';
-export { Donut, BarRow, MiniBars, StackedBars, Waterfall, StackedArea, Sparkline, OwnOweBar, CHART_COLORS } from './Chart';
+export { Donut, BarRow, MiniBars, StackedBars, Waterfall, Sankey, StackedArea, Sparkline, OwnOweBar, CHART_COLORS } from './Chart';
 export type { ChartItem } from './Chart';
 export { InstallBanner, useInstall, isStandalone } from './install';
 

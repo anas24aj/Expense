@@ -1,4 +1,6 @@
 """Household, members, invites, contacts, people balances and phones (docs/brain/api-v3.md, "Household & people")."""
+import base64
+import hashlib
 import json
 import os
 import re
@@ -31,7 +33,25 @@ def member_view(db, m):
                      m=m['id'], h=m['household_id'])
         email = inv and inv['email']
     return {'id': m['id'], 'display_name': m['display_name'], 'relation': m['relation'], 'role': m['role'], 'user_id': m['user_id'], 'email': email,
-            'photo': m.get('photo')}
+            'photo': photo_url('member', m)}
+
+
+def photo_url(kind, row):
+    """Where the app loads a person's photo: the cached /api/photo endpoint, versioned by the image so a change shows at once."""
+    p = row.get('photo')
+    return f"/api/photo/{kind}/{row['id']}?v={hashlib.sha1(p.encode()).hexdigest()[:12]}" if p else None
+
+
+@route('GET', '/api/photo/{kind}/{id}')
+def get_photo(req):
+    """One person's photo as an image, for the household only (private cache): lists carry the URL, not the bytes."""
+    table = {'member': 'members', 'contact': 'contacts'}.get(req.params['kind'])
+    row = table and req.hh.get(table, valid.ident(req.params['id'], req.params['kind']))
+    if not row or not row.get('photo'):
+        raise ApiError(404, 'no photo')
+    head, data = row['photo'].split(',', 1)
+    req.headers_out.append(('Cache-Control', 'private, max-age=31536000, immutable'))
+    return 200, base64.b64decode(data), head[5:].split(';')[0]
 
 
 def _photo(v):
@@ -48,7 +68,7 @@ def on_app(db, email):
 
 
 def contact_view(db, c):
-    return {'id': c['id'], 'name': c['name'], 'email': c['email'], 'phone': c['phone'], 'on_app': on_app(db, c['email']), 'photo': c.get('photo')}
+    return {'id': c['id'], 'name': c['name'], 'email': c['email'], 'phone': c['phone'], 'on_app': on_app(db, c['email']), 'photo': photo_url('contact', c)}
 
 
 def invite_view(req, inv):
@@ -427,12 +447,12 @@ def people(hh, db):
         k = ('member', m['id'])
         items.append({'kind': 'member', 'id': m['id'], 'name': m['display_name'], 'relation': m['relation'], 'role': m['role'],
                       'on_app': bool(m['user_id']), 'owes_you': owe(k, 1), 'you_owe': owe(k, -1),
-                      'support_month': _monthly(support[m['id']]), 'support_plan': _monthly(plan[m['id']]), 'photo': m.get('photo')})
+                      'support_month': _monthly(support[m['id']]), 'support_plan': _monthly(plan[m['id']]), 'photo': photo_url('member', m)})
     for c in hh.run('SELECT * FROM contacts WHERE household_id = :hid AND removed_at IS NULL ORDER BY name'):
         k = ('contact', c['id'])
         items.append({'kind': 'contact', 'id': c['id'], 'name': c['name'], 'relation': 'other', 'role': None, 'on_app': on_app(db, c['email']),
                       'owes_you': owe(k, 1), 'you_owe': owe(k, -1), 'support_month': None, 'support_plan': None,
-                      'rent_due': _monthly(rent_due[c['id']]), 'photo': c.get('photo')})
+                      'rent_due': _monthly(rent_due[c['id']]), 'photo': photo_url('contact', c)})
     return items
 
 
