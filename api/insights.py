@@ -157,7 +157,8 @@ def load(req):
                                           and l['emi_minor'] / 2 <= t['amount_minor'] <= l['emi_minor'] * 2), None)
                 if e['liability_id']:
                     e['purpose'] = 'loan_payment'
-            if not e['asset_id'] and (aid := _match(assets, t)):
+            # an asset's rule also matches the category ('Home purchase'): own money paid into the property
+            if not e['asset_id'] and (aid := _match(assets, {**t, 'merchant_raw': f"{t['merchant_raw'] or ''} {t['category'] or ''}"})):
                 e.update(asset_id=aid, purpose='asset')
             if not e['commitment_id']:
                 e['commitment_id'] = _match(commits, t)

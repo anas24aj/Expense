@@ -145,5 +145,22 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         self.assertEqual(self.db.one("SELECT COUNT(*) AS n FROM liability_schedule")['n'], 3)
 
 
+    def test_property_money(self):
+        """A property shows own money paid (its 'Home purchase' rows by asset_id or its match rule, in its currency),
+        what the loan funds and what is still due."""
+        hdfc = self.acct('bank', 'HDFC', 'INR', 'IN', 0)
+        loan = self.ok('POST', '/liabilities', {'kind': 'loan', 'name': 'Home loan', 'currency': 'INR', 'principal_minor': 30_00_000_00,
+                                                'opening_balance_minor': 30_00_000_00, 'as_of': self.day(60), 'rate_bp': 850, 'emi_minor': 30000_00})
+        flat = self.ok('POST', '/assets', {'kind': 'property', 'name': 'Flat', 'currency': 'INR', 'cost_minor': 50_00_000_00,
+                                           'liability_id': loan['id'], 'match_pattern': 'home purchase'})
+        self.stmt(hdfc, 5_00_000_00, 'debit', 'NEFT Builder', self.day(20), 'INR', purpose='spend', category='Home purchase')  # by the rule
+        self.stmt(self.bank, 2000_00, 'debit', 'Transfer 9520', self.day(10), purpose='asset', asset_id=flat['id'])  # SAR, tagged
+        self.stmt(hdfc, 900_00, 'debit', 'Groceries', self.day(5), 'INR', purpose='spend', category='Groceries')  # not the flat's
+        a = self.ok('GET', f'/assets/{flat["id"]}')
+        a = a.get('asset', a)
+        own = 5_00_000_00 + 2000_00 * 25
+        self.assertEqual((a['paid']['minor'], a['financed']['minor'], a['remaining']['minor']), (own, 30_00_000_00, 50_00_000_00 - own - 30_00_000_00))
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)

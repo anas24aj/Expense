@@ -207,7 +207,7 @@ export function AssetPage() {
           {a.kind === 'home' ? <HomeHero a={a} /> : <section className="glass hero span-2 row-flex" style={{ gap: 18 }}>
             <ProgressRing pct={pctOf(a.paid, a.cost)} size={96} stroke={10} color="var(--green-fill)" />
             <div className="stack-sm" style={{ flex: 1, minWidth: 0 }}>
-              <span className="hero-label">{a.kind === 'investment' ? 'Current value' : 'Paid so far'}</span>
+              <span className="hero-label">{a.kind === 'investment' ? 'Current value' : 'Your money paid'}</span>
               <span style={{ font: '700 30px var(--font-display)', letterSpacing: '-.03em' }} className="num">{fmt(a.kind === 'investment' ? a.value : a.paid)}</span>
               <span className="caption">of <Money m={a.cost} /> {a.kind === 'investment' ? 'invested' : 'total cost'}{a.kind === 'vehicle' ? <> · worth <Money m={a.value} /></> : null}</span>
             </div>
