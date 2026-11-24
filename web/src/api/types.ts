@@ -36,6 +36,13 @@ export interface Txn {
   source: 'sms' | 'statement' | 'shortcut' | 'manual' | 'peer'; person: { kind: string; id: string; name: string } | null;
   split_mine: Money | null; claim_id: string | null; commitment_id: string | null; liability_id?: string | null; fund_id?: string | null;
   merchant_raw?: string; instalment?: { n: number; of: number; left: number } | null; // a card instalment's "3 of 12"
+  tags?: TxnTags;
+}
+/** Ontology A (docs/brain/ontology.md): the tags Activity filters and groups by. */
+export type Movement = 'spend' | 'income' | 'transfer' | 'people' | 'debt' | 'wealth' | 'claim' | 'ignore';
+export interface TxnTags {
+  movement: Movement; category: string; subcategory: string; country: string; account: { id: string; name: string | null } | null;
+  person: { kind: string; id: string; name: string } | null; context: { kind: string; id: string | null } | null;
 }
 export interface TxnDetail extends Txn { raw: { sender: string; body: string } | null; links: { id: string; kind: string; other_txn_id: string; role: 'from' | 'to'; set_by: string }[];
   splits: { id: string; member_id: string | null; contact_id: string | null; name: string; share: Money; settled: boolean }[]; claim: { id: string; name: string; status: string } | null;

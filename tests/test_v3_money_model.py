@@ -46,6 +46,29 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         self.assertEqual(self.meta(inn)['origin'], '')
         self.assertEqual(self.call('PATCH', f'/api/transactions/{inn}', {'origin': 'robot'})[0], 400)
 
+    def test_tags_filter_and_group(self):
+        """Every Txn carries the six ontology tags; Activity filters by each."""
+        hdfc = self.acct('bank', 'HDFC', 'INR', 'IN', 0)
+        cafe = self.on(self.bank, 30_00, 'debit', 'Cafe', self.day(1))
+        self.ok('PATCH', f'/transactions/{cafe}', {'category': 'Dining', 'person': {'kind': 'contact', 'id': self.ali}})  # an alias of Food
+        rent = self.on(hdfc, 15000_00, 'debit', 'Rent', self.day(2), 'INR')
+        self.ok('PATCH', f'/transactions/{rent}', {'category': 'Rent & EMI', 'context_kind': 'property', 'context_id': 'flat'})
+        lent = self.on(self.bank, 500_00, 'debit', 'To Omar', self.day(3), purpose='lend', person={'kind': 'contact', 'id': self.omar})
+        tags = {t['id']: t['tags'] for t in self.ok('GET', '/transactions')['items']}
+        self.assertEqual(tags[cafe], {'movement': 'spend', 'category': 'Food', 'subcategory': 'Dining', 'country': 'SA',
+                                      'account': {'id': self.bank, 'name': 'Al Rajhi'}, 'person': {'kind': 'contact', 'id': self.ali, 'name': 'Ali'},
+                                      'context': None})
+        self.assertEqual((tags[rent]['country'], tags[rent]['context']), ('IN', {'kind': 'property', 'id': 'flat'}))
+        self.assertEqual(tags[lent]['movement'], 'people')
+        ids = lambda **q: {t['id'] for t in self.ok('GET', '/transactions', query='&'.join(f'{k}={v}' for k, v in q.items()))['items']}
+        self.assertEqual(ids(movement='people'), {lent})
+        self.assertEqual(ids(category='Food'), {cafe})
+        self.assertEqual(ids(country='IN'), {rent})
+        self.assertEqual(ids(person=f'contact:{self.ali}'), {cafe})
+        self.assertEqual(ids(context='property'), {rent})
+        self.assertEqual(ids(context='property:nope'), set())
+        self.assertEqual(self.call('GET', '/api/transactions', query='movement=nope')[0], 400)
+
 
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)

@@ -15,10 +15,22 @@ KINDS = {'bank', 'wallet', 'credit_card', 'debit_card', 'bnpl', 'loan', 'cash', 
 PURPOSES = {'spend', 'fee', 'transfer', 'income', 'support', 'lend', 'repaid', 'borrow', 'repay', 'loan_payment', 'claim',
             'reimbursement', 'asset', 'saving', 'refund', 'ignore'}
 LINK_KINDS = {'transfer', 'refund', 'repayment', 'deposit'}
+# Ontology A (docs/brain/ontology.md): every movement carries these derived tags; Activity filters and groups by each.
+MOVEMENTS = {'spend': ('spend', 'fee', 'support'), 'income': ('income', 'refund', 'reimbursement'), 'transfer': ('transfer',),
+             'people': ('lend', 'repaid', 'borrow', 'repay'), 'debt': ('loan_payment',), 'wealth': ('asset', 'saving'),
+             'claim': ('claim',), 'ignore': ('ignore',)}
+MOVEMENT_OF = {p: k for k, ps in MOVEMENTS.items() for p in ps}
+CUR_COUNTRY = {'SAR': 'SA', 'INR': 'IN'}
+COUNTRY_SQL = "COALESCE(NULLIF(a.country, ''), CASE t.currency WHEN 'SAR' THEN 'SA' WHEN 'INR' THEN 'IN' ELSE '' END)"
+PURPOSE_SQL = "COALESCE(m.purpose, CASE WHEN t.direction = 'debit' THEN 'spend' ELSE 'income' END)"
+_TREE = json.loads((Path(__file__).parent.parent / 'data' / 'categories.json').read_text(encoding='utf-8'))
+PARENT_OF = {**{a: k for k, c in _TREE.items() if not k.startswith('_') for a in c.get('aliases') or []},
+             **{ch: k for k, c in _TREE.items() if not k.startswith('_') for ch in c.get('children') or []}}
 ORIGINS = {'', 'import'}  # txn_meta.origin: '' = the app or a person in it; import = a loader
 MAX_PAGE = 200
 TXN_SELECT = ('SELECT t.*, m.purpose, m.confidence, m.set_by, m.person_member_id, m.person_contact_id, m.claim_id, m.commitment_id, m.liability_id, m.fund_id, '
-              'a.name AS account_name, a.institution AS account_institution, a.last4 AS account_last4 FROM transactions t '
+              'm.asset_id, m.origin, m.context_kind, m.context_id, '
+              'a.name AS account_name, a.institution AS account_institution, a.last4 AS account_last4, a.country AS account_country FROM transactions t '
               'LEFT JOIN txn_meta m ON m.txn_id = t.id AND m.household_id = t.household_id '
               'LEFT JOIN accounts a ON a.id = t.account_id AND a.household_id = t.household_id ')
 
@@ -74,7 +86,19 @@ def txn_views(hh, rows):
                     'claim_id': r['claim_id'], 'commitment_id': r['commitment_id'], 'liability_id': r['liability_id'],
                     'fund_id': r.get('fund_id'), 'merchant_raw': r.get('merchant_raw') or '',
                     'instalment': domain.instalment(f"{r['merchant'] or ''} {r.get('merchant_raw') or ''}")})
+        out[-1]['tags'] = tags_of(r, out[-1])
     return out
+
+
+def tags_of(r, v):
+    """The derived tags (ontology A): movement, category > subcategory, country, account, person, context."""
+    cat = v['category']
+    return {'movement': MOVEMENT_OF.get(v['purpose'], 'spend'),
+            'category': PARENT_OF.get(cat, cat), 'subcategory': cat if cat in PARENT_OF else '',
+            'country': r.get('account_country') or CUR_COUNTRY.get(r['currency'], ''),
+            'account': {'id': r['account_id'], 'name': v['account_name']} if r['account_id'] else None,
+            'person': v['person'],
+            'context': {'kind': r['context_kind'], 'id': r.get('context_id')} if r.get('context_kind') else None}
 
 
 def visible_txns(hh, member_id, where='', order='ORDER BY t.day DESC, t.id DESC', limit=None, **params):
@@ -298,9 +322,25 @@ def list_transactions(req):
     if q.get('account_id'):
         where += ' AND t.account_id = :acc'
         p['acc'] = q['account_id'][:32]
-    if q.get('category'):
-        where += ' AND t.category = :cat'
-        p['cat'] = q['category'][:60]
+    if q.get('category'):  # a top category takes in its subcategories and the names that mean it
+        sql, cp = valid.inlist('cat', [q['category'][:60]] + [c for c, top in PARENT_OF.items() if top == q['category'][:60]])
+        where += f' AND t.category IN {sql}'
+        p.update(cp)
+    if q.get('movement'):
+        sql, mp = valid.inlist('mv', MOVEMENTS[valid.choice(q['movement'], MOVEMENTS, 'movement')])
+        where += f' AND {PURPOSE_SQL} IN {sql}'
+        p.update(mp)
+    if q.get('country'):
+        where += f' AND {COUNTRY_SQL} = :ctry'
+        p['ctry'] = q['country'][:2].upper()
+    if q.get('person'):  # member:<id> or contact:<id>
+        kind, _, pid = q['person'].partition(':')
+        where += f" AND m.{'person_member_id' if kind == 'member' else 'person_contact_id'} = :pid"
+        p['pid'] = valid.ident(pid, 'person')
+    if q.get('context'):  # <kind> or <kind>:<id>
+        kind, _, cid = q['context'].partition(':')
+        where += ' AND m.context_kind = :ck' + (' AND m.context_id = :cid' if cid else '')
+        p.update(ck=kind[:20], cid=cid[:80])
     if q.get('purpose'):
         where += ' AND m.purpose = :pur'
         p['pur'] = valid.choice(q['purpose'], PURPOSES, 'purpose')

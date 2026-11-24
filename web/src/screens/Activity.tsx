@@ -55,8 +55,29 @@ function DayStrip({ month, days, picked, onPick }: { month: string; days: Record
   );
 }
 
-type FilterKey = 'account_id' | 'category' | 'purpose' | 'member_id';
-const FILTER_KEYS: FilterKey[] = ['account_id', 'category', 'purpose', 'member_id'];
+type FilterKey = 'movement' | 'account_id' | 'category' | 'country' | 'person' | 'context' | 'purpose' | 'member_id';
+const FILTER_KEYS: FilterKey[] = ['movement', 'account_id', 'category', 'country', 'person', 'context', 'purpose', 'member_id'];
+export const MOVEMENTS: { value: string; label: string }[] = [
+  { value: 'spend', label: 'Spending' }, { value: 'income', label: 'Income' }, { value: 'transfer', label: 'Transfers' }, { value: 'people', label: 'With people' },
+  { value: 'debt', label: 'Loan EMIs' }, { value: 'wealth', label: 'Property & savings' }, { value: 'claim', label: 'Claims' }, { value: 'ignore', label: 'Ignored' },
+];
+const COUNTRY_NAME: Record<string, string> = { SA: 'Saudi Arabia', IN: 'India' };
+type GroupKey = 'day' | 'movement' | 'category' | 'country' | 'account' | 'person' | 'context';
+const GROUPS: { value: GroupKey; label: string }[] = [
+  { value: 'day', label: 'Day' }, { value: 'movement', label: 'Movement' }, { value: 'category', label: 'Category' }, { value: 'country', label: 'Country' },
+  { value: 'account', label: 'Account' }, { value: 'person', label: 'Person' }, { value: 'context', label: 'Context' },
+];
+/** The group a row falls in when Activity is grouped by one of its tags. */
+const groupOf = (t: Txn, g: GroupKey): string => {
+  const x = t.tags;
+  if (g === 'day' || !x) return t.day;
+  if (g === 'movement') return MOVEMENTS.find(m => m.value === x.movement)?.label || x.movement;
+  if (g === 'category') return x.subcategory ? `${x.category} › ${x.subcategory}` : x.category;
+  if (g === 'country') return COUNTRY_NAME[x.country] || x.country || 'No country';
+  if (g === 'account') return x.account?.name || 'Cash';
+  if (g === 'person') return x.person?.name || 'No one';
+  return x.context ? [x.context.kind, x.context.id].filter(Boolean).join(' · ') : 'No context';
+};
 type TxnPage = { items: Txn[]; next_before: string | null; total?: number; days?: Record<string, M[]> };
 
 export default function ActivityPage() {
@@ -75,7 +96,8 @@ export default function ActivityPage() {
     const t = setTimeout(() => { if (text.trim() !== q) set({ q: text.trim() || undefined }); }, 250);
     return () => clearTimeout(t);
   }, [text]); // eslint-disable-line react-hooks/exhaustive-deps
-  const [picking, setPicking] = useState<FilterKey | null>(null);
+  const [picking, setPicking] = useState<FilterKey | 'group' | null>(null);
+  const group = (params.get('group') || 'day') as GroupKey;
   const [open, setOpen] = useState<Txn | null>(null);
   const [adding, setAdding] = useState(false);
   // a search covers every month; otherwise one month, paged 200 rows at a time as you scroll
@@ -103,14 +125,29 @@ export default function ActivityPage() {
   const picked = params.get('day');
   const groups = useMemo(() => {
     const g = new Map<string, Txn[]>();
-    for (const p of list.data?.pages || []) for (const t of p.items) if (!picked || t.day === picked) g.set(t.day, [...(g.get(t.day) || []), t]);
-    return [...g.entries()];
-  }, [list.data, picked]);
+    for (const p of list.data?.pages || []) for (const t of p.items) if (!picked || t.day === picked) {
+      const k = groupOf(t, group);
+      g.set(k, [...(g.get(k) || []), t]);
+    }
+    return group === 'day' ? [...g.entries()] : [...g.entries()].sort((a, b) => b[1].length - a[1].length);
+  }, [list.data, picked, group]);
+  const seen = useMemo(() => {  // people and contexts on the rows loaded: what the Person and Context filters offer
+    const people = new Map<string, string>(), contexts = new Map<string, string>();
+    for (const p of list.data?.pages || []) for (const t of p.items) {
+      if (t.tags?.person) people.set(`${t.tags.person.kind}:${t.tags.person.id}`, t.tags.person.name);
+      if (t.tags?.context) contexts.set([t.tags.context.kind, t.tags.context.id].filter(Boolean).join(':'), [t.tags.context.kind, t.tags.context.id].filter(Boolean).join(' · '));
+    }
+    return { people, contexts };
+  }, [list.data]);
   const loaded = groups.reduce((n, [, xs]) => n + xs.length, 0);
   const count = first?.total ?? loaded;
   const year = thisMonth().slice(0, 4);
 
   const options: Record<FilterKey, { label: string; items: { value: string; label: string }[] }> = {
+    movement: { label: 'Movement', items: MOVEMENTS },
+    country: { label: 'Country', items: [...new Set((accounts.data?.items || []).map(a => a.country).filter(Boolean))].map(c => ({ value: c!, label: COUNTRY_NAME[c!] || c! })) },
+    person: { label: 'Person', items: [...seen.people].map(([value, label]) => ({ value, label })) },
+    context: { label: 'Context', items: [...seen.contexts].map(([value, label]) => ({ value, label })) },
     account_id: { label: 'Account', items: (accounts.data?.items || []).map(a => ({ value: a.id, label: acctLabel(a) })) },
     category: { label: 'Category', items: (cats.data?.items || []).filter(c => c.kind !== 'excluded').map(c => ({ value: c.name, label: c.name })) },
     purpose: { label: 'Purpose', items: PURPOSES },
@@ -146,6 +183,9 @@ export default function ActivityPage() {
             {chipLabel(k)}{f[k] ? <Icon name="close" /> : <Icon name="chevD" />}
           </Chip>
         ))}
+        <Chip on={group !== 'day'} onClick={() => (group !== 'day' ? set({ group: undefined }) : setPicking('group'))} icon="stack">
+          {group === 'day' ? 'Group' : `By ${GROUPS.find(g => g.value === group)?.label.toLowerCase()}`}{group !== 'day' ? <Icon name="close" /> : <Icon name="chevD" />}
+        </Chip>
       </div>
 
       {!q && first?.days && <DayStrip month={month} days={first.days} picked={picked} onPick={d => set({ day: d || undefined })} />}
@@ -156,20 +196,21 @@ export default function ActivityPage() {
               action={<div className="row-flex" style={{ justifyContent: 'center' }}><Link to="/more/import" className="btn small">Import statement</Link><Link to="/more/devices" className="btn small secondary">Connect phone</Link></div>} />)
         : groups.map(([day, items]) => {
           // the server's per-day totals cover rows not paged in yet; summed here only when it sent none
-          const out = first?.days ? first.days[day] || [] : sumByCurrency(items.filter(t => t.direction === 'debit' && ['spend', 'fee', 'support'].includes(t.purpose)).map(t => t.split_mine || t.amount));
+          const out = group === 'day' && first?.days ? first.days[day] || [] : sumByCurrency(items.filter(t => t.direction === 'debit' && ['spend', 'fee', 'support'].includes(t.purpose)).map(t => t.split_mine || t.amount));
           return (
-            <section key={day} className="day-section" aria-label={dayLabel(day)}>
-              <h2 className="day-head"><span>{dayLabel(day)}{day.slice(0, 4) !== year ? ` ${day.slice(0, 4)}` : ''}</span>{out.length > 0 && <span className="num"><Monies items={out} /></span>}</h2>
+            <section key={day} className="day-section" aria-label={group === 'day' ? dayLabel(day) : day}>
+              <h2 className="day-head"><span>{group === 'day' ? <>{dayLabel(day)}{day.slice(0, 4) !== year ? ` ${day.slice(0, 4)}` : ''}</> : <>{day} <span className="caption">· {items.length}</span></>}</span>{out.length > 0 && <span className="num"><Monies items={out} /></span>}</h2>
               <List>{items.map(t => <TxnRow key={t.id} t={t} onOpen={setOpen} />)}</List>
             </section>
           );
         })}
       {list.hasNextPage && <div ref={more} aria-busy={list.isFetchingNextPage}><Skeleton h={56} r={18} /></div>}
 
-      <Sheet open={!!picking} onClose={() => setPicking(null)} title={picking ? options[picking].label : ''} detent="medium">
+      <Sheet open={!!picking} onClose={() => setPicking(null)} title={picking === 'group' ? 'Group by' : picking ? options[picking].label : ''} detent="medium">
         {picking && (
-          <List>{options[picking].items.map(o => <ListRow key={o.value} title={o.label} onClick={() => { set({ [picking]: o.value }); setPicking(null); }} chevron={false} />)}</List>
+          <List>{(picking === 'group' ? GROUPS : options[picking].items).map(o => <ListRow key={o.value} title={o.label} onClick={() => { set({ [picking]: o.value === 'day' ? undefined : o.value }); setPicking(null); }} chevron={false} />)}</List>
         )}
+        {picking && picking !== 'group' && !options[picking].items.length && <p className="caption" style={{ padding: 12 }}>Nothing tagged this way in what is loaded.</p>}
       </Sheet>
       <TxnSheet txn={open} onClose={() => setOpen(null)} />
       <AddTxnSheet open={adding} onClose={() => setAdding(false)} accounts={accounts.data?.items || []} recent={accounts.data?.recent_ids || []} />
