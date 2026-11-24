@@ -151,15 +151,17 @@ class CoreFeaturesTest(test_v3_plan.PlanTest):
         this, nxt = self.ok('GET', '/insights/plan')['months']
         # due next month by its due date: counted there, the statement total and not all 2,00,000 owed
         self.assertFalse([x for x in this['lines'] if x['kind'] == 'card'])
-        line = next(x for x in nxt['lines'] if x['kind'] == 'card')
-        self.assertEqual((line['amount'], line['day'], line['counted']), (M(166569_00, 'INR'), due_on, True))
+        line, rest = [x for x in nxt['lines'] if x['kind'] == 'card']  # the minimum is counted, the rest of the statement shown
+        self.assertEqual((line['amount'], line['day'], line['counted']), (M(44676_00, 'INR'), due_on, True))
+        self.assertEqual((rest['amount'], rest['counted']), (M(166569_00 - 44676_00, 'INR'), False))
         rev = next(x for x in this['lines'] if x['kind'] == 'revolving')  # the rest of the balance revolves, not due
         self.assertEqual((rev['amount'], rev['counted']), (M(200000_00 - 166569_00, 'INR'), False))
         self.assertIn('interest', rev['note'])
         self.ok('PATCH', f'/accounts/{card}', {'statement_due_on': self.today})  # due this month: the note names the minimum
         line = next(x for x in self.ok('GET', '/insights/plan')['months'][0]['lines'] if x['kind'] == 'card')
-        self.assertEqual(line['amount'], M(166569_00, 'INR'))
-        self.assertIn('Minimum due ₹', line['note'].replace('INR ', '₹'))
+        self.assertEqual((line['amount'], line['counted']), (M(44676_00, 'INR'), True))
+        self.assertIn('Minimum due', line['note'])
+        self.assertIn('166,569', line['note'])
         self.assertIn('interest', line['note'])
         self.ok('PATCH', f'/accounts/{card}', {'statement_due_on': due_on})
         c = self.ok('GET', f'/insights/card/{card}')

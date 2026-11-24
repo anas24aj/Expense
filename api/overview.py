@@ -230,11 +230,17 @@ def _plan_month(ctx, m, look, india_cash, people):
             continue
         due, day, revolving, known = card_due(ctx, a, m)
         name = _label(a)
+        mn = (a['min_due'] or {}).get('minor') if a['statement_due'] and (this or (a['statement_due_on'] or '')[:7] == m) else None
         if due:
-            note = (f"Minimum due {engine.fmt(a['min_due']['minor'], a['currency'])}. Paying only the minimum leaves the rest charging interest: pay it in full."
-                    if this and a['min_due'] and a['statement_due'] else None)
-            line('card', name, due, a['currency'], day, last_payer(ctx, a['id']), f"/accounts/{a['id']}", country=country_of(a['country'], a['currency']),
-                 note=note, overdue=this and known and day and day < today)
+            # the minimum is what must be paid; the rest of the statement is shown, not counted, so one huge statement
+            # does not make "short by" meaningless (finance review 24 Nov 2026)
+            must = min(due, mn) if mn is not None else due
+            where = dict(country=country_of(a['country'], a['currency']), overdue=this and known and day and day < today)
+            line('card', name, must, a['currency'], day, last_payer(ctx, a['id']), f"/accounts/{a['id']}",
+                 note=f"Minimum due. The statement is {engine.fmt(due, a['currency'])}: pay it in full to stop interest." if must < due else None, **where)
+            if must < due:
+                line('card', f"{name} rest of statement", due - must, a['currency'], day, last_payer(ctx, a['id']), f"/accounts/{a['id']}",
+                     counted=False, note='Not counted in short by. Pay it when you can: it charges interest until paid.', **where)
         if revolving:
             debt = insights.debt_of(ctx, a['id']) or {}
             line('revolving', f"{name} revolving debt", revolving, a['currency'], None, None, f"/accounts/{a['id']}", counted=False,
