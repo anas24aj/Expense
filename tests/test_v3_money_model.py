@@ -162,5 +162,28 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         self.assertEqual((a['paid']['minor'], a['financed']['minor'], a['remaining']['minor']), (own, 30_00_000_00, 50_00_000_00 - own - 30_00_000_00))
 
 
+    def test_burden_and_confirm(self):
+        """Plan's monthly burden: your share by category, then country; confirming a found recurring payment ties its
+        payments (import rows too) to it in one tap."""
+        c = lambda **b: self.ok('POST', '/commitments', {'next_due': self.today, 'cycle_months': 1, **b})
+        c(name='Flat rent', kind='rent', amount_minor=3000_00, currency='SAR', country='SA', shares=[{'contact_id': self.ali, 'share_minor': 1000_00}])
+        c(name='School fees', kind='school', amount_minor=60000_00, currency='INR', country='IN', cycle_months=6)
+        self.ok('POST', '/liabilities', {'kind': 'loan', 'name': 'Home loan', 'currency': 'INR', 'principal_minor': 20_00_000_00,
+                                         'opening_balance_minor': 20_00_000_00, 'as_of': self.day(30), 'rate_bp': 850, 'emi_minor': 30000_00})
+        b = self.ok('GET', '/insights/plan')['burden']
+        got = {x['category']: {k['country']: (k['amount']['minor'], k['amount']['currency']) for k in x['countries']} for x in b['items']}
+        self.assertEqual(got, {'Rent & EMI': {'SA': (2000_00, 'SAR'), 'IN': (30000_00, 'INR')}, 'Education': {'IN': (10000_00, 'INR')}})
+        self.assertEqual(b['total']['minor'], 2000_00 + (30000_00 + 10000_00) // 25)
+        # one tap: the suggestion's payments, a loader row among them, get its commitment_id and keep the loader's meaning
+        rows = [self.stmt(self.bank, 55_00, 'debit', 'SHAHID VIP', self.day(k), purpose='spend', category='Subscriptions') for k in (62, 31, 1)]
+        sugg = next(s for s in self.ok('GET', '/commitments/detect')['items'] if s['match_pattern'] == 'shahid vip')
+        self.assertEqual(sorted(sugg['evidence_txn_ids']), sorted(rows))
+        new = c(name=sugg['name'], kind=sugg['kind'], amount_minor=sugg['amount']['minor'], currency='SAR', next_due=sugg['next_due'],
+                match_pattern=sugg['match_pattern'], evidence_txn_ids=sugg['evidence_txn_ids'])
+        self.assertEqual({(self.meta(t)['commitment_id'], self.meta(t)['origin'], self.meta(t)['purpose']) for t in rows}, {(new['id'], 'import', 'spend')})
+        self.assertEqual(self.call('POST', '/api/commitments', {'name': 'x', 'kind': 'bill', 'amount_minor': 1, 'currency': 'SAR',
+                                                                 'next_due': self.today, 'evidence_txn_ids': 'nope'})[0], 400)
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)

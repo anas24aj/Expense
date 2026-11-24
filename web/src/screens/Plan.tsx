@@ -30,6 +30,7 @@ export default function PlanPage() {
         <div className="span-2"><Segmented label="Plan section" value={sec} onChange={v => setParams(v === 'this' ? {} : { s: v }, { replace: true })} options={SECS} /></div>
         {(sec === 'this' || sec === 'next') && <>
           <div className="span-2"><MonthPlanner index={sec === 'next' ? 1 : 0} /></div>
+          <Burden />
           <List className="span-2">
             <ListRow to="/plan?s=recurring" icon={<Tile icon="repeat" color="#af52de" />} title="Recurring payments" sub="Rent, bills, subscriptions, EMIs, family: all feed this plan"
               end={commits.data ? sumByCurrency(commits.data.items.filter(c => c.cycle_months).map(c => ({ ...c.amount, minor: Math.round(c.amount.minor / c.cycle_months) }))).map(m => fmt(m, { compact: true })).join(' + ') + '/mo' : undefined} />
@@ -48,6 +49,25 @@ export default function PlanPage() {
         </>}
       </div>
     </Page>
+  );
+}
+
+const FLAG: Record<string, string> = { SA: '🇸🇦 Saudi', IN: '🇮🇳 India' };
+
+/** What you carry every month (your share after splits): recurring payments and EMIs by category, then country. */
+function Burden() {
+  const b = useApi<MonthPlan>('/insights/plan').data?.burden;
+  if (!b?.items.length) return null;
+  return (
+    <div className="span-2"><Section title="Monthly burden · your share" action={<Money m={b.total} />}>
+      <List>
+        {b.items.map(c => (
+          <ListRow key={c.category} title={c.category} sub={c.countries.map(x => `${FLAG[x.country] || x.country} ${fmt(x.amount, { compact: true })}`).join(' · ')}
+            end={<Money m={c.base} />} />
+        ))}
+      </List>
+      <p className="footnote">Recurring payments (longer cycles as their monthly part) and loan EMIs, after what others pay.</p>
+    </Section></div>
   );
 }
 

@@ -8,7 +8,7 @@ from collections import defaultdict
 from datetime import date
 
 import engine
-from api import insights
+from api import insights, valid
 from api.app import ApiError, route
 from api.db import now, per_request
 
@@ -344,10 +344,16 @@ def commitment(req):
 @route('POST', '/api/commitments')
 def commitment_add(req):
     cols = clean(req.hh, 'commitments', req.json, True)
+    evidence = req.json.get('evidence_txn_ids') or []  # a confirmed suggestion: the payments it was found in
+    if not isinstance(evidence, list) or len(evidence) > 500:
+        raise ApiError(400, 'evidence_txn_ids must be a list of transaction ids')
+    evidence = [valid.ident(t, 'evidence_txn_ids') for t in evidence]
     with req.db.tx():
         row = req.hh.insert('commitments', created_at=now(), **cols)
         _save_shares(req, row['id'])
         _sync_fund(req.hh, row['id'])
+        for t in evidence:  # import rows too: the loader's meaning stays, only the tie to the commitment is added
+            req.hh.run('UPDATE txn_meta SET commitment_id = :c WHERE household_id = :hid AND txn_id = :t AND commitment_id IS NULL', c=row['id'], t=t)
     reclassify(req.hh, rule=('commitments', row['id']))
     return 201, _one_commitment(req, row['id'])
 

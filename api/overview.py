@@ -372,11 +372,33 @@ def cash_vs_due(ctx, days=30):
     return out
 
 
+def burden(ctx):
+    """What you carry every month, your share after splits: recurring payments (a longer cycle as its monthly part) and
+    loan EMIs, by category, then country (each country in its own currency; `base` adds them up)."""
+    loan_ids = {l['id'] for l in ctx['loans']}
+    rows = [(classify.KIND_CATEGORY.get(c['kind'], 'Other'), c['country'] or country_of('', c['currency']), engine.your_share(c) / c['cycle_months'], c['currency'])
+            for c in ctx['commits'] if c['cycle_months'] and c['liability_id'] not in loan_ids]
+    rows += [('Rent & EMI', country_of('', l['currency']), l['emi_minor'], l['currency']) for l in ctx['liabs']
+             if l['kind'] not in CARD_KINDS and not l['closed_at'] and l['outstanding_minor'] > 0 and l['emi_minor']]
+    cats = defaultdict(lambda: defaultdict(lambda: [0, 0, None]))
+    for cat, country, minor, cur in rows:
+        x = cats[cat][country]
+        x[0] += _conv(ctx, minor, cur, COUNTRY_CUR.get(country, cur))
+        x[1] += _conv(ctx, minor, cur)
+        x[2] = COUNTRY_CUR.get(country, cur)
+    out = [{'category': cat, 'base': _M(round(sum(x[1] for x in cs.values())), ctx['cur']),
+            'countries': [{'country': k, 'amount': _M(round(x[0]), x[2]), 'base': _M(round(x[1]), ctx['cur'])} for k, x in sorted(cs.items(), key=lambda kv: -kv[1][1])]}
+           for cat, cs in cats.items()]
+    out.sort(key=lambda c: -c['base']['minor'])
+    return {'items': out, 'total': _M(sum(c['base']['minor'] for c in out), ctx['cur'])}
+
+
 def plan_view(req, ctx):
     """This month and next (months=1-12): salary (as Plan expects it) minus what is due → surplus or gap. Then who pays
-    what from which account, and how much to move to India: rupee dues not covered by what the Indian accounts hold."""
+    what from which account, and how much to move to India: rupee dues not covered by what the Indian accounts hold.
+    burden: what you carry each month, by category then country."""
     n = insights._months(req.query, 2) if req.query.get('months') else 2
-    return {'currency': ctx['cur'], 'fx': ctx['rate'], 'months': plan_months(ctx, min(12, n))}
+    return {'currency': ctx['cur'], 'fx': ctx['rate'], 'months': plan_months(ctx, min(12, n)), 'burden': burden(ctx)}
 
 
 @route('GET', '/api/insights/plan')

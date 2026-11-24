@@ -185,7 +185,8 @@ export interface PlanMonth { month: string; income: Money; out: Money; surplus: 
   by_currency?: { currency: Currency; income: Money; out: Money; revolving: Money; left: Money }[]; // each currency on its own, never added
   pay_from: { account_id: string; account_name: string; currency: Currency; total: Money; items: { name: string; amount: Money; day: string | null }[] }[];
   move_to_india: { amount: Money; inr: Money; by: string | null; from: string | null; to: string | null } | null; india: { due: Money; cash: Money } }
-export interface MonthPlan { currency: Currency; fx: { SAR_INR: number }; months: PlanMonth[] }
+export interface BurdenItem { category: string; base: Money; countries: { country: string; amount: Money; base: Money }[] }
+export interface MonthPlan { currency: Currency; fx: { SAR_INR: number }; months: PlanMonth[]; burden?: { items: BurdenItem[]; total: Money } }
 export interface MoveSide { kind: 'account' | 'member' | 'contact' | 'other'; id: string | null; name: string; country: string | null; account_kind?: string }
 export interface MoveLine { group: string; from: MoveSide; to: MoveSide; amount: Money; received: Money | null; count: number; txn_ids: string[]; candidate?: Txn | null }
 export interface SuggestedTransfer { link_id: string; from: Txn; to: Txn }
