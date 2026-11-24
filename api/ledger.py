@@ -14,7 +14,7 @@ from api.db import new_id, now
 KINDS = {'bank', 'wallet', 'credit_card', 'debit_card', 'bnpl', 'loan', 'cash', 'investment'}
 PURPOSES = {'spend', 'fee', 'transfer', 'income', 'support', 'lend', 'repaid', 'borrow', 'repay', 'loan_payment', 'claim',
             'reimbursement', 'asset', 'saving', 'refund', 'ignore'}
-LINK_KINDS = {'transfer', 'refund', 'repayment'}
+LINK_KINDS = {'transfer', 'refund', 'repayment', 'deposit'}
 MAX_PAGE = 200
 TXN_SELECT = ('SELECT t.*, m.purpose, m.confidence, m.set_by, m.person_member_id, m.person_contact_id, m.claim_id, m.commitment_id, m.liability_id, m.fund_id, '
               'a.name AS account_name, a.institution AS account_institution, a.last4 AS account_last4 FROM transactions t '
@@ -470,14 +470,14 @@ def link(req):
     kind = valid.choice(b.get('kind'), LINK_KINDS, 'kind')
     if other['id'] == row['id']:
         raise ApiError(400, 'pick another transaction')
-    if kind == 'transfer' and row['direction'] == other['direction']:
-        raise ApiError(400, 'a transfer links money going out with money coming in')
+    if kind in ('transfer', 'deposit') and row['direction'] == other['direction']:
+        raise ApiError(400, f'a {kind} links money going out with money coming in')
     first, second = sorted((row, other), key=lambda t: (t['occurred_at'], t['id']))
     with req.db.tx():
         req.hh.run('DELETE FROM txn_links WHERE household_id = :hid AND ((from_txn = :a AND to_txn = :b) OR (from_txn = :b AND to_txn = :a))', a=row['id'], b=other['id'])
         if kind == 'transfer':
             req.hh.run("DELETE FROM txn_links WHERE household_id = :hid AND kind = 'transfer' AND (from_txn IN (:a, :b) OR to_txn IN (:a, :b))", a=row['id'], b=other['id'])
-        frm, to = (row, other) if kind != 'transfer' or row['direction'] == 'debit' else (other, row)
+        frm, to = (row, other) if kind not in ('transfer', 'deposit') or row['direction'] == 'debit' else (other, row)
         req.hh.insert('txn_links', kind=kind, from_txn=frm['id'], to_txn=to['id'], set_by='user', created_at=now(),
                       fx_rate=None if frm['currency'] == to['currency'] else round(to['amount_minor'] / frm['amount_minor'], 6))
         if kind == 'transfer':
@@ -487,6 +487,11 @@ def link(req):
             back = row if row['direction'] == 'credit' else other
             orig = other if back is row else row
             classify.save_meta(req.hh, back['id'], {'purpose': 'refund', 'category': orig['category'] or 'Income', 'confidence': 1.0}, 'user')
+        elif kind == 'deposit':  # money held and given back (a car-rental deposit): lent out, then repaid, so neither leg is spend or income
+            who = next((t for t in (frm, to) if t['person_member_id'] or t['person_contact_id']), frm)
+            person = {'person_member_id': who['person_member_id'], 'person_contact_id': who['person_contact_id']}
+            classify.save_meta(req.hh, frm['id'], {'purpose': 'lend', 'confidence': 1.0, **person}, 'user')
+            classify.save_meta(req.hh, to['id'], {'purpose': 'repaid', 'confidence': 1.0, **person}, 'user')
         else:  # repayment: the later one settles the earlier, with the same person
             purpose = 'repaid' if second['direction'] == 'credit' else 'repay'
             classify.save_meta(req.hh, second['id'], {'purpose': purpose, 'confidence': 1.0, 'person_member_id': first['person_member_id'],

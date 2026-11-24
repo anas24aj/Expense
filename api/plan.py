@@ -616,7 +616,8 @@ HOME_AUTO_TAG = {'currency': 'SAR', 'country': 'SA', 'categories': {'Rent & EMI'
 @per_request
 def asset_cost_rows(hh):
     """Every asset cost: the ones tagged by hand (asset_costs), plus spending a rented home's auto-tag rule picks up
-    (details.auto_tag: {currency, country, categories: {category: cost_type}, from?}), marked auto. A cost tagged by
+    (details.auto_tag: {currency, country, categories: {category: cost_type | {cost_type, from?}}, from?}; a category's
+    own from wins over the rule's), marked auto. A cost tagged by
     hand wins; spending from a rent pot is the pot's, never auto-tagged."""
     rows = [dict(c) for c in hh.run('SELECT * FROM asset_costs WHERE household_id = :hid')]
     rules = [(a['id'], json.loads(a['details'] or '{}').get('auto_tag'))
@@ -633,8 +634,11 @@ def asset_cost_rows(hh):
             continue
         for aid, r in rules:
             kind = r['categories'].get(t['category'])
+            start = r.get('from')
+            if isinstance(kind, dict):  # e.g. the maid only from August: {cost_type: 'shared', from: '2026-08-01'}
+                kind, start = kind['cost_type'], kind.get('from') or start
             if kind and t['currency'] == r.get('currency', t['currency']) and (not r.get('country') or t['country'] == r['country']) \
-                    and t['day'] >= (r.get('from') or ''):
+                    and t['day'] >= (start or ''):
                 rows.append({'id': 'auto:' + t['id'], 'asset_id': aid, 'txn_id': t['id'], 'cost_type': kind, 'auto': True})
                 break
     return rows
@@ -873,6 +877,10 @@ def _day(v):
 
 _int = lambda v, hi=10 ** 15: isinstance(v, int) and not isinstance(v, bool) and 0 <= v <= hi
 _text = lambda v, n=200: isinstance(v, str) and len(v) <= n
+# an auto-tag category's cost type: 'rent', or {cost_type: 'rent', from: '2026-08-01'} for a category that starts later
+_cost_type = lambda x: (_text(x, 40) and bool(x.strip())) or (isinstance(x, dict) and set(x) <= {'cost_type', 'from'}
+                                                               and _text(x.get('cost_type'), 40) and bool(x['cost_type'].strip())
+                                                               and (not x.get('from') or _day(x['from'])))
 DETAIL_CHECKS = {  # the details the asset pages read; other keys stay free-form (label: text or number)
     'market_value': lambda v: isinstance(v, dict) and _int(v.get('minor')) and _day(v.get('as_of')) and _text(v.get('source', '')),
     'disposal': lambda v: isinstance(v, dict) and v.get('status') in ('sold', 'written_off') and _day(v.get('on'))
@@ -887,7 +895,7 @@ DETAIL_CHECKS = {  # the details the asset pages read; other keys stay free-form
     'auto_tag': lambda v: isinstance(v, dict) and set(v) <= {'currency', 'country', 'categories', 'from'}
     and (not v.get('currency') or (_text(v['currency'], 3) and v['currency'].isalpha())) and _text(v.get('country', ''), 3)
     and (not v.get('from') or _day(v['from'])) and isinstance(v.get('categories'), dict) and len(v['categories']) <= 20
-    and all(_text(k, 40) and _text(x, 40) and x.strip() for k, x in v['categories'].items()),
+    and all(_text(k, 40) and _cost_type(x) for k, x in v['categories'].items()),
 }
 
 

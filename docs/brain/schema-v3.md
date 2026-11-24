@@ -41,7 +41,7 @@ transactions(id, household_id, account_id, occurred_at, amount_minor, currency, 
              merchant_raw, merchant_id NULL, category_id NULL, source sms|statement|manual|peer,
              raw_message_id NULL, statement_id NULL, created_by_member_id, dedupe_key UNIQUE(household_id, dedupe_key))
 txn_purposes(txn_id PK, purpose, person_member_id NULL, confidence, set_by user|rule|model)
-txn_links(id, kind transfer|claim|repayment|refund, from_txn, to_txn, fx_rate NULL)
+txn_links(id, kind transfer|claim|repayment|refund|deposit, from_txn, to_txn, fx_rate NULL)
 splits(txn_id, member_id NULL, contact_id NULL, share_minor, settled_at)
 ```
 
@@ -79,7 +79,7 @@ liabilities.emi_from   -- day full EMIs start on a construction loan (pre-EMI be
 liabilities.holder_contact_id, liabilities.my_share_pct (default 100)   -- a loan in someone else's name you share; 009
 liabilities.profit_method reducing|flat (default reducing)   -- flat: a Murabaha-style loan charging principal × rate ÷ 12 every month (Al Rajhi); 013
 account_borrowers(id, household_id, account_id, member_id|contact_id, from_day, to_day, purpose lend|support, created_at)   -- "someone else used this card", kept as a rule; 009
-assets.kind += home   -- a rented home: no purchase or verdict; details.auto_tag {currency, country, categories {category: cost_type}, from?}, details.fund_id (its rent pot), details.photo (data URL < 90 KB)
+assets.kind += home   -- a rented home: no purchase or verdict; details.auto_tag {currency, country, categories {category: cost_type | {cost_type, from?}}, from?}, details.fund_id (its rent pot), details.photo (data URL < 90 KB)
 trip_txns.status += excluded   -- taken off a trip it would count on by its dates
 ```
 

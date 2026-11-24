@@ -210,5 +210,26 @@ class ReviewFixesTest(test_v3_plan.PlanTest):
         self.assertEqual(self.call('POST', '/api/liabilities', {'kind': 'loan', 'name': 'X', 'currency': 'SAR', 'principal_minor': 1,
                                                                 'profit_method': 'compound'})[0], 400)
 
+    def test_deposit_link_and_a_category_that_starts_later(self):
+        """#15: a deposit (a car-rental hold, given back) links out and back as lend/repaid, so neither leg is spending;
+        an auto-tag category can carry its own start date."""
+        before = self.spent()
+        out, back = self.txn(1000_00, 'debit', 'SELFDRIVE MOBILITY'), self.txn(1000_00, 'credit', 'SELFDRIVE MOBILITY')
+        self.assertEqual(self.call('POST', f'/api/transactions/{out}/link', {'to_txn_id': self.txn(5_00, 'debit', 'X'), 'kind': 'deposit'})[0], 400)
+        self.assertEqual(self.ok('POST', f'/transactions/{back}/link', {'to_txn_id': out, 'kind': 'deposit'})['purpose'], 'repaid')
+        self.assertEqual(self.ok('GET', f'/transactions/{back}')['links'][0]['kind'], 'deposit')
+        self.assertEqual(self.ok('GET', f'/transactions/{out}')['purpose'], 'lend')
+        self.assertEqual(self.spent(), before + 5_00)  # only the unrelated 5.00
+        home = self.ok('POST', '/assets', {'kind': 'home', 'name': 'Flat', 'currency': 'SAR'})['id']
+        later = engine.add_months(self.today[:7], 1) + '-01'
+        self.ok('PATCH', f'/assets/{home}', {'details': {'auto_tag': {'currency': 'SAR', 'categories': {
+            'Groceries': {'cost_type': 'maid', 'from': later}, 'Bills & Utilities': 'utilities'}}}})
+        for merchant, cat in (('Panda', 'Groceries'), ('SEC', 'Bills & Utilities')):
+            self.db.run('UPDATE transactions SET category = :c WHERE id = :t', c=cat, t=self.txn(100_00, 'debit', merchant))
+        self.assertEqual([c['merchant'] for c in self.ok('GET', f'/assets/{home}')['costs']], ['SEC'])  # groceries start next month
+        bad = {'details': {'auto_tag': {'categories': {'Groceries': {'cost_type': 'maid', 'from': 'soon'}}}}}
+        self.assertEqual(self.call('PATCH', f'/api/assets/{home}', bad)[0], 400)
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only: PlanTest's own tests run in their module
     setattr(ReviewFixesTest, _name, None)

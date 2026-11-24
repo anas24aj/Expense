@@ -87,7 +87,7 @@ export interface AssetDetails {
   [label: string]: unknown;
 }
 /** A rented home's rule: spending in these categories, currency and account country is the home's (cost type per category). */
-export interface AutoTag { currency?: string; country?: string; categories: Record<string, string>; from?: string }
+export interface AutoTag { currency?: string; country?: string; categories: Record<string, string | { cost_type: string; from?: string }>; from?: string }
 export interface Asset {
   id: string; kind: 'property' | 'vehicle' | 'home' | 'investment'; name: string; currency: Currency; cost: Money; value: Money; paid: Money; financed: Money;
   remaining: Money; milestones: Milestone[]; next_milestone: Milestone | null; monthly_cost: Money; my_monthly_cost: Money;

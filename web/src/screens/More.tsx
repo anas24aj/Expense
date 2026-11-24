@@ -642,7 +642,7 @@ function AutoTagCard({ a }: { a: Asset }) {
   const toggle = async (cat: string, kind: string) => {
     const categories = { ...rule.categories };
     if (categories[cat]) delete categories[cat]; else categories[cat] = kind;
-    await save.mutateAsync({ details: { auto_tag: { currency: rule.currency || a.currency, country: rule.country || 'SA', categories } } });
+    await save.mutateAsync({ details: { auto_tag: { ...rule, currency: rule.currency || a.currency, country: rule.country || 'SA', categories } } });  // keeps from
     toast('Rule saved');
   };
   return (
