@@ -372,7 +372,7 @@ class IngestTest(Base):
         self.assertEqual(Client().call('POST', '/api/ingest/sms/batch', one, bearer=self.key), (200, {'received': 1, 'stored': 1}))
         no_sender = {'body': 'Purchase SAR 25.00 at HERFY'}  # the Shortcut couldn't read the sender
         self.assertEqual(Client().call('POST', '/api/ingest/sms/batch', no_sender, bearer=self.key), (200, {'received': 1, 'stored': 1}))
-        self.assertIn(self.c.ok('GET', '/api/devices')['shortcut_url'], ('', '/Ledger%20SMS.shortcut'))  # '' until web/dist is built
+        self.assertIn(self.c.ok('GET', '/api/devices')['shortcut_url'], ('', '/ledger-sms.shortcut'))  # '' until web/dist is built
         bad = [{'sender': 'X', 'body': 'SAR 1', 'received_at': 'yesterday'}]
         self.assertEqual(Client().call('POST', '/api/ingest/sms/batch', {'messages': bad}, bearer=self.key)[0], 400)
 

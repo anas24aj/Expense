@@ -428,13 +428,13 @@ def shared_with_me(req):
     return {'items': items}
 
 
-SHORTCUT_NAME = 'Ledger SMS'  # the name scripts/make_shortcut.py's shortcut has on the phone (its file name)
+SHORTCUT_NAME = 'Ledger SMS'
+SHORTCUT_FILE = 'ledger-sms.shortcut'  # no space: Vercel's function never served "Ledger SMS.shortcut"; app.py names the download  # the name scripts/make_shortcut.py's shortcut has on the phone (its file name)
 
 
 def shortcut_url():
     """The iOS Shortcut to install: SHORTCUT_URL (e.g. an iCloud link), else the signed file in web/public when it was built in."""
-    file = SHORTCUT_NAME + '.shortcut'
-    return os.environ.get('SHORTCUT_URL', '') or ('/' + quote(file) if (DIST / file).is_file() else '')
+    return os.environ.get('SHORTCUT_URL', '') or ('/' + SHORTCUT_FILE if (DIST / SHORTCUT_FILE).is_file() else '')
 
 
 @route('GET', '/api/devices')

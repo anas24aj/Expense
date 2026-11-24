@@ -136,7 +136,7 @@ def errors(req):
 
 
 def _static(path):
-    f = (DIST / unquote(path).lstrip('/')).resolve()  # Vercel passes PATH_INFO still %-encoded ("Ledger%20SMS.shortcut")
+    f = (DIST / unquote(path).lstrip('/')).resolve()  # PATH_INFO may arrive still %-encoded
     if DIST.exists() and f.is_file() and DIST.resolve() in f.parents:
         return f
     return DIST / 'index.html' if not path.startswith(('/api/', '/mcp')) else None
@@ -172,7 +172,8 @@ def app(environ, start_response):
             return send(404, {'error': 'not found (is web/dist built?)'})
         ctype = mimetypes.guess_type(str(f))[0] or 'application/octet-stream'
         cache = 'public, max-age=31536000, immutable' if '/assets/' in path else 'no-cache'
-        return send(200, f.read_bytes(), ctype, [('Cache-Control', cache)])
+        named = [('Content-Disposition', 'attachment; filename="Ledger SMS.shortcut"')] if f.suffix == '.shortcut' else []  # iOS names the imported Shortcut after the file
+        return send(200, f.read_bytes(), ctype, [('Cache-Control', cache), *named])
 
     if _cross_site(environ):
         return send(403, {'error': 'this request came from another site'})

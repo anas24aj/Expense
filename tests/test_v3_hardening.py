@@ -39,11 +39,15 @@ class HardeningTest(Base):
             dist, old = Path(d) / 'dist', router.DIST
             dist.mkdir()
             (dist / 'index.html').write_text('app')
-            (dist / 'Ledger SMS.shortcut').write_text('plist')
+            (dist / 'a b.txt').write_text('x')
+            (dist / 'ledger-sms.shortcut').write_text('plist')
             (Path(d) / 'secret').write_text('no')
             router.DIST = dist
             try:
-                self.assertEqual(router._static('/Ledger%20SMS.shortcut').name, 'Ledger SMS.shortcut')
+                self.assertEqual(router._static('/a%20b.txt').name, 'a b.txt')
+                headers = {}
+                body = router.app({'REQUEST_METHOD': 'GET', 'PATH_INFO': '/ledger-sms.shortcut'}, lambda s, h: headers.update(h))
+                self.assertEqual((b''.join(body), headers['Content-Disposition']), (b'plist', 'attachment; filename="Ledger SMS.shortcut"'))
                 self.assertEqual(router._static('/..%2fsecret').name, 'index.html')
             finally:
                 router.DIST = old
