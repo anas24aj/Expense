@@ -8,4 +8,5 @@ tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 python3 scripts/make_shortcut.py "$tmp/Ledger SMS.shortcut" >/dev/null
 shortcuts sign --mode anyone --input "$tmp/Ledger SMS.shortcut" --output web/public/ledger-sms.shortcut
+chmod 644 web/public/ledger-sms.shortcut  # signed output is 600; Vercel uploads the mode and then never serves it
 echo "Signed: web/public/ledger-sms.shortcut. Open it on the Mac once to check it imports, then commit and deploy."
