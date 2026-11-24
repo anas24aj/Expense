@@ -213,5 +213,23 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         self.assertEqual(sa['net']['minor'], sa['cash']['minor'] + sa['expected_in']['minor'] - sa['due']['minor'])
 
 
+    def test_claim_sheet_total(self):
+        """A claim expects its sheet's "Total claimed" (in that currency) minus what came back, due 30 days after submitting;
+        without one it sums its items in their most common currency, not the first item's."""
+        from datetime import date, timedelta
+        inr = self.txn(2500_00, 'debit', 'TAXI MUMBAI', self.day(20), currency='INR')
+        sar = [self.txn(k, 'debit', 'HILTON DOHA', self.day(19)) for k in (300_00, 200_00)]
+        c = self.ok('POST', '/claims', {'name': 'Doha', 'payer': 'Employer', 'txn_ids': [inr] + sar, 'submitted_on': self.day(10)})
+        self.assertEqual(c['expected'], M(500_00 + 100_00))  # items in SAR, the most common currency (INR 2,500 = SAR 100)
+        self.ok('PATCH', f"/claims/{c['id']}", {'total_minor': 650_00, 'total_currency': 'SAR'})
+        self.assertEqual(self.ok('GET', f"/claims/{c['id']}")['expected'], M(650_00))
+        part = self.ok('POST', f"/claims/{c['id']}/paid", {'txn_id': self.txn(150_00, 'credit', 'EMPLOYER REIMB', self.day(2))})
+        self.assertEqual((part['status'], part['received']), ('partly', M(150_00)))
+        day = (date.fromisoformat(self.day(10)) + timedelta(days=30)).isoformat()
+        got = [(x['amount'], x['day']) for pm in self.ok('GET', '/insights/plan')['months'] for x in pm['expected_in'] if x['kind'] == 'claim']
+        self.assertEqual(got, [(M(500_00), day)])  # 650 − 150 back
+        self.assertEqual(self.call('PATCH', f"/api/claims/{c['id']}", {'total_minor': 'lots'})[0], 400)
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)

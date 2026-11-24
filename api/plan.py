@@ -4,7 +4,7 @@ import base64
 import binascii
 import json
 import re
-from collections import defaultdict
+from collections import Counter, defaultdict
 from datetime import date
 
 import engine
@@ -37,7 +37,8 @@ SPECS = {
                          ('name', 'due_on', 'amount_minor')),
     'trips': ({'name': 'text', 'city': 'text', 'country': 'text', 'start_on': 'day', 'end_on': 'day', 'kind': ('business', 'personal')},
               ('name', 'start_on', 'end_on')),
-    'claims': ({'name': 'text', 'payer': 'text', 'status': CLAIM_STATUS, 'submitted_on': 'day', 'member_id': 'ref'}, ('name',)),
+    'claims': ({'name': 'text', 'payer': 'text', 'status': CLAIM_STATUS, 'submitted_on': 'day', 'member_id': 'ref',
+                'total_minor': 'int', 'total_currency': 'cur'}, ('name',)),
 }
 
 
@@ -1031,8 +1032,10 @@ def claim_rows(ctx):
     today = date.fromisoformat(ctx['today'])
     for c in ctx['claim_table']:
         its = sorted(items[c['id']], key=lambda t: t['day'])
-        cur = its[0]['currency'] if its else ctx['cur']
-        expected = sum(engine.conv(ctx['claim_part'].get(t['id'], t['amount_minor']), t['currency'], cur, ctx['r']) for t in its)
+        # the sheet's own total when the claim has one; else the items' most common currency (never just the first item's)
+        cur = c.get('total_currency') or (Counter(t['currency'] for t in its).most_common(1)[0][0] if its else ctx['cur'])
+        expected = c['total_minor'] if c.get('total_minor') is not None else \
+            sum(engine.conv(ctx['claim_part'].get(t['id'], t['amount_minor']), t['currency'], cur, ctx['r']) for t in its)
         got = [t for t in ctx['raw_txns'] if t['claim_id'] == c['id'] and t['direction'] == 'credit']
         received = sum(engine.conv(t['amount_minor'], t['currency'], cur, ctx['r']) for t in got)
         status = c['status'] if not received else 'paid' if received >= expected - 1 else 'partly'
