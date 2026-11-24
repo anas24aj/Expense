@@ -69,6 +69,35 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         self.assertEqual(ids(context='property:nope'), set())
         self.assertEqual(self.call('GET', '/api/transactions', query='movement=nope')[0], 400)
 
+    def test_transfer_repair(self):
+        """POST /transfers/repair pairs unpaired transfer legs: exact amounts confirmed, within 2% suggested (shown for
+        Review), a dry run writes nothing, a rerun adds nothing; Money moved lists the rest as Unpaired."""
+        snb = self.acct('bank', 'SNB', 'SAR', 'SA', 0)
+        tr = dict(purpose='transfer', category='Own transfer')
+        a = self.stmt(self.bank, 1000_00, 'debit', 'Out A', self.day(5), **tr)
+        b = self.stmt(snb, 1000_00, 'credit', 'In A', self.day(3), **tr)
+        c = self.stmt(self.bank, 500_00, 'debit', 'Out B', self.day(4), **tr)
+        d = self.stmt(snb, 495_00, 'credit', 'In B', self.day(4), **tr)  # a 1% fee came off
+        e = self.stmt(self.bank, 300_00, 'debit', 'Out C', self.day(2), **tr)  # no other side
+        dry = self.ok('POST', '/transfers/repair', query='dry_run=1')
+        self.assertEqual((dry['dry_run'], dry['confirmed'], dry['suggested']), (True, 1, 1))
+        self.assertEqual(self.db.one('SELECT COUNT(*) AS n FROM txn_links')['n'], 0)
+        got = self.ok('POST', '/transfers/repair')
+        self.assertEqual((got['confirmed'], got['suggested']), (1, 1))
+        links = {(l['from_txn'], l['to_txn']): l['status'] for l in self.db.run('SELECT * FROM txn_links')}
+        self.assertEqual(links, {(a, b): 'confirmed', (c, d): 'suggested'})
+        self.assertEqual(self.ok('POST', '/transfers/repair')['confirmed'], 0)  # rerun: nothing new
+        sug = self.ok('GET', '/transfers/suggested')['items']
+        self.assertEqual([(x['from']['id'], x['to']['id']) for x in sug], [(c, d)])
+        mv = {g['key']: g for g in self.ok('GET', '/insights/movements', query='month=' + self.today[:7])['groups']}
+        self.assertEqual(sorted(x['txn_ids'][0] for x in mv['unpaired']['items']), sorted([c, d, e]))
+        self.assertEqual(mv['own']['items'][0]['txn_ids'], [a])
+        # tap Pair on the suggestion: the pair is confirmed and leaves Unpaired
+        self.ok('POST', f'/transactions/{c}/link', {'to_txn_id': d, 'kind': 'transfer'})
+        self.assertEqual(self.db.one('SELECT status FROM txn_links WHERE from_txn = :c', c=c)['status'], 'confirmed')
+        mv = {g['key']: g for g in self.ok('GET', '/insights/movements', query='month=' + self.today[:7])['groups']}
+        self.assertEqual([x['txn_ids'][0] for x in mv['unpaired']['items']], [e])
+
 
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)

@@ -129,7 +129,7 @@ def last_payer(ctx, card_id):
         rows = ctx['hh'].run("SELECT c.account_id AS card, f.account_id AS src FROM txn_links l "
                              "JOIN transactions c ON c.id = l.to_txn AND c.household_id = l.household_id "
                              "JOIN transactions f ON f.id = l.from_txn AND f.household_id = l.household_id "
-                             "WHERE l.household_id = :hid AND l.kind = 'transfer' AND c.deleted_at IS NULL AND f.deleted_at IS NULL "
+                             "WHERE l.household_id = :hid AND l.kind = 'transfer' AND l.status = 'confirmed' AND c.deleted_at IS NULL AND f.deleted_at IS NULL "
                              "ORDER BY c.day, c.occurred_at, c.id")
         cash = {a['id'] for a in ctx['accounts'] if a['kind'] in CASH_KINDS}
         ctx['payers'] = {r['card']: r['src'] for r in rows if r['src'] in cash}  # the latest one wins
@@ -380,7 +380,17 @@ def month_plan(req):
 # ---------- money movement ----------
 
 GROUPS = [('remit', 'Saudi → India'), ('cards', 'Card payments'), ('own', 'Between my accounts'), ('family', 'Family support'),
-          ('to_people', 'To people'), ('from_people', 'From people')]
+          ('to_people', 'To people'), ('from_people', 'From people'), ('unpaired', 'Unpaired')]
+
+
+def _candidate(req, tid, suggested=None):
+    """The likeliest other leg for an unpaired transfer leg, as a Txn view, or None."""
+    if not suggested:
+        t = req.hh.one(classify.SELECT + 'WHERE t.id = :id AND t.household_id = :hid', id=tid)
+        o, _ = classify._pair(req.hh, t, loose=True)
+        suggested = o and o['id']
+    rows = suggested and ledger.visible_txns(req.hh, req.member['id'], 'AND t.id = :o', o=suggested)
+    return ledger.txn_views(req.hh, rows)[0] if rows else None
 
 
 @route('GET', '/api/insights/movements')
@@ -394,8 +404,11 @@ def movements(req):
     rows = ledger.visible_txns(req.hh, req.member['id'], 'AND t.day >= :a AND t.day <= :b', a=m + '-01', b=m + '-31')
     views = {v['id']: v for v in ledger.txn_views(req.hh, rows)}
     paired = {}
-    for r in req.hh.run("SELECT from_txn, to_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer'"):
+    for r in req.hh.run("SELECT from_txn, to_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer' AND status = 'confirmed'"):
         paired[r['from_txn']], paired[r['to_txn']] = r['to_txn'], r['from_txn']
+    maybe = {}  # leg -> its suggested other leg (amounts a little apart), offered first in Unpaired
+    for r in req.hh.run("SELECT from_txn, to_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer' AND status = 'suggested'"):
+        maybe[r['from_txn']], maybe[r['to_txn']] = r['to_txn'], r['from_txn']
     osql, oprm = valid.inlist('o', [paired[r['id']] for r in rows if r['id'] in paired])
     others = {r['id']: r for r in ledger.visible_txns(req.hh, req.member['id'], f'AND t.id IN {osql}', **oprm)}
     lines = {}
@@ -408,8 +421,8 @@ def movements(req):
         return {'kind': 'account', 'id': aid, 'name': label, 'country': country_of(a['country'], a['currency']), 'account_kind': a['kind']}
 
     def add(group, frm, to, r, received=None):
-        key = (group, frm['kind'], frm['id'], to['kind'], to['id'], r['currency'])
-        x = lines.setdefault(key, {'group': group, 'from': frm, 'to': to, 'amount': _M(0, r['currency']), 'received': None, 'count': 0, 'txn_ids': []})
+        key = group if isinstance(group, tuple) else (group, frm['kind'], frm['id'], to['kind'], to['id'], r['currency'])
+        x = lines.setdefault(key, {'group': key[0], 'from': frm, 'to': to, 'amount': _M(0, r['currency']), 'received': None, 'count': 0, 'txn_ids': []})
         x['amount']['minor'] += r['amount_minor']
         x['count'] += 1
         x['txn_ids'].append(r['id'])
@@ -423,12 +436,16 @@ def movements(req):
             other = others.get(paired.get(r['id']))
             if other and r['direction'] == 'credit':
                 continue  # drawn from its sending side
-            frm, to = (side(r['account_id']), side(other['account_id'])) if other else \
-                (side(r['account_id']), {'kind': 'other', 'id': None, 'name': 'Another account', 'country': None}) if r['direction'] == 'debit' else \
-                ({'kind': 'other', 'id': None, 'name': 'Another account', 'country': None}, side(r['account_id']))
+            if not other:  # one leg only: listed on its own with the likeliest other leg, to pair with a tap
+                gone = {'kind': 'other', 'id': None, 'name': 'Not paired yet', 'country': None}
+                frm, to = (side(r['account_id']), gone) if r['direction'] == 'debit' else (gone, side(r['account_id']))
+                add(('unpaired', r['id']), frm, to, r)
+                lines[('unpaired', r['id'])]['candidate'] = _candidate(req, r['id'], maybe.get(r['id']))
+                continue
+            frm, to = side(r['account_id']), side(other['account_id'])
             group = ('remit' if frm['country'] == 'SA' and to['country'] == 'IN' else
                      'cards' if to.get('account_kind') in CARD_KINDS else 'own')
-            add(group, frm, to, r, other if other and other['currency'] != r['currency'] else None)
+            add(group, frm, to, r, other if other['currency'] != r['currency'] else None)
         elif v['person'] and purpose in ('support', 'lend', 'repay') and r['direction'] == 'debit':
             add('family' if purpose == 'support' else 'to_people', side(r['account_id']), {'kind': v['person']['kind'], 'id': v['person']['id'],
                                                                                           'name': v['person']['name'], 'country': None}, r)

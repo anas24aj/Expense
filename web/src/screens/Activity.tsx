@@ -2,10 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs, useApi, useWrite } from '../api/client';
-import type { Account, Asset, Category, Money as M, Claim, Fund, HouseholdFull, Liability, MerchantGroup, Person, Purpose, Txn, TxnDetail } from '../api/types';
+import type { Account, Asset, Category, Money as M, Claim, Fund, HouseholdFull, Liability, MerchantGroup, Person, Purpose, SuggestedTransfer, Txn, TxnDetail } from '../api/types';
 import { acctLabel, dayLabel, fmt, monthLabel, shiftMonth, shortDate, sumByCurrency, thisMonth, today, toMinor } from '../lib/format';
 import {
-  AmountInput, Avatar, CategoryTile, Chip, EmptyState, ErrorCard, Field, Icon, List, ListRow, MiniBars, Money, Monies, Page, PageSkeleton, Segmented, Sheet, Skeleton, Tile, Toggle, useToast,
+  AmountInput, Avatar, CategoryTile, Chip, EmptyState, ErrorCard, Field, Icon, List, ListRow, MiniBars, Money, Monies, Page, PageSkeleton, Section, Segmented, Sheet, Skeleton, Tile, Toggle, useToast,
 } from '../ui';
 
 export const PURPOSES: { value: Purpose; label: string }[] = [
@@ -554,6 +554,37 @@ function AddTxnSheet({ open, onClose, accounts, recent }: { open: boolean; onClo
 const QUICK = ['Groceries', 'Food', 'Dining', 'Shopping', 'Transport', 'Fuel', 'Bills & Utilities', 'Health', 'Travel', 'Personal care', 'Education', 'Entertainment'];
 type Answer = { label: string; category?: string; purpose?: Purpose };
 
+/** Pairs whose amounts are a little apart (a fee or a spread): one tap makes them a transfer, or turns the guess down. */
+function PossibleTransfers() {
+  const q = useApi<{ items: SuggestedTransfer[] }>('/transfers/suggested');
+  const [gone, setGone] = useState<string[]>([]);
+  const toast = useToast();
+  const confirm = useWrite<{ id: string; to_txn_id: string; kind: string }>('POST', b => `/transactions/${b.id}/link`);
+  const decline = useWrite<{ id: string; link_id: string }>('DELETE', b => `/transactions/${b.id}/link/${b.link_id}`);
+  const items = (q.data?.items || []).filter(x => !gone.includes(x.link_id));
+  if (!items.length) return null;
+  const done = (x: SuggestedTransfer, msg: string) => ({ onSuccess: () => { setGone(g => [...g, x.link_id]); toast(msg); }, onError: (e: Error) => toast(`Not saved: ${e.message}`) });
+  return (
+    <Section title={`Possible transfer${items.length === 1 ? '' : 's'} · ${items.length}`}>
+      {items.slice(0, 20).map(x => (
+        <article key={x.link_id} className="glass card stack-sm" aria-label="Possible transfer">
+          <div className="row-flex"><Icon name="transfer" />
+            <div style={{ flex: 1, minWidth: 0 }}>
+              <b className="ellipsis">{x.from.account_name || 'An account'} → {x.to.account_name || 'an account'}</b>
+              <div className="caption">{shortDate(x.from.day)} · sent <Money m={x.from.amount} />, arrived <Money m={x.to.amount} /></div>
+            </div>
+          </div>
+          <div className="row-flex" role="group" aria-label="Is this a transfer?">
+            <button type="button" className="btn small" style={{ flex: 1 }} onClick={() => confirm.mutate({ id: x.from.id, to_txn_id: x.to.id, kind: 'transfer' }, done(x, 'Paired as a transfer'))}>
+              <Icon name="check" size={16} />Yes, one transfer</button>
+            <button type="button" className="btn small secondary" onClick={() => decline.mutate({ id: x.from.id, link_id: x.link_id }, done(x, 'Kept apart'))}>Not a pair</button>
+          </div>
+        </article>
+      ))}
+    </Section>
+  );
+}
+
 export function ReviewPage() {
   const q = useApi<{ items: MerchantGroup[]; count: number }>('/review/merchants');
   const cats = useApi<{ items: Category[] }>('/categories');
@@ -579,6 +610,7 @@ export function ReviewPage() {
       .concat([{ label: 'My own transfer', purpose: 'transfer' }, { label: 'Ignore', purpose: 'ignore' }]);
   return (
     <Page title="To sort" back="/activity" subtitle={q.data ? (left > 0 ? `${left.toLocaleString()} payments from ${groups.length.toLocaleString()} shops. One tap sorts every payment from a shop, and the ones still to come.` : 'All sorted') : ' '}>
+      <PossibleTransfers />
       {q.isLoading ? <PageSkeleton /> : q.error ? <ErrorCard error={q.error} retry={q.refetch} /> : !groups.length ? (
         <EmptyState icon="check" title="All sorted" text="New ones show up here when we’re not sure." action={<button className="btn small" onClick={() => { setDone([]); q.refetch(); }}>Refresh</button>} />
       ) : (

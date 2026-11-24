@@ -402,7 +402,7 @@ def get_transaction(req):
     claim = row['claim_id'] and req.hh.one('SELECT id, name, status FROM claims WHERE id = :id AND household_id = :hid', id=row['claim_id'])
     out.update(raw={'sender': raw['sender'], 'body': raw['body']} if raw else None,
                links=[{'id': l['id'], 'kind': l['kind'], 'other_txn_id': l['to_txn'] if l['from_txn'] == row['id'] else l['from_txn'],
-                       'role': 'from' if l['from_txn'] == row['id'] else 'to', 'set_by': l['set_by']} for l in links],
+                       'role': 'from' if l['from_txn'] == row['id'] else 'to', 'set_by': l['set_by'], 'status': l['status']} for l in links],
                splits=_splits(req.hh, row['id'], row['currency']), claim=claim or None, trips=_trips_of(req, row['id']))
     return out
 
@@ -555,6 +555,24 @@ def link(req):
     return _view(req, row['id'])
 
 
+@route('POST', '/api/transfers/repair', auth='admin')
+def transfers_repair(req):
+    """Pair transfer legs that have no other side (?dry_run=1 counts without writing). Inserts links only."""
+    return classify.repair(req.hh, dry_run=req.query.get('dry_run') == '1')
+
+
+@route('GET', '/api/transfers/suggested')
+def transfers_suggested(req):
+    """Possible transfers: pairs whose amounts are a little apart (a fee or a spread), waiting for a tap in Review."""
+    links = req.hh.run("SELECT * FROM txn_links WHERE household_id = :hid AND kind = 'transfer' AND status = 'suggested' ORDER BY created_at")
+    if not links:
+        return {'items': []}
+    sql, prm = valid.inlist('t', [x for l in links for x in (l['from_txn'], l['to_txn'])])
+    views = {v['id']: v for v in txn_views(req.hh, visible_txns(req.hh, req.member['id'], f'AND t.id IN {sql}', **prm))}
+    return {'items': [{'link_id': l['id'], 'from': views[l['from_txn']], 'to': views[l['to_txn']]} for l in links
+                      if l['from_txn'] in views and l['to_txn'] in views]}
+
+
 @route('DELETE', '/api/transactions/{id}/link/{link_id}')
 def unlink(req):
     row = get_txn(req.hh, req.member['id'], req.params['id'])
@@ -563,7 +581,8 @@ def unlink(req):
     if not l:
         raise ApiError(404, 'link not found')
     req.hh.run('DELETE FROM txn_links WHERE id = :id AND household_id = :hid', id=l['id'])
-    if l['kind'] == 'transfer':  # guess again without pairing, and keep it so the pair doesn't come back
+    # shortcut: a turned-down suggested pair is only deleted, so a later repair may suggest it again; keep a 'rejected' status if that annoys
+    if l['kind'] == 'transfer' and l['status'] != 'suggested':  # guess again without pairing, and keep it so the pair doesn't come back
         ids = [l['from_txn'], l['to_txn']]
         sql, p = valid.inlist('u', ids)
         req.hh.run(f'DELETE FROM txn_meta WHERE household_id = :hid AND txn_id IN {sql}', **p)

@@ -1,7 +1,7 @@
 import { Link, useSearchParams } from 'react-router-dom';
-import { useApi } from '../api/client';
+import { useApi, useWrite } from '../api/client';
 import type { MoveLine, MoveSide, Movements } from '../api/types';
-import { fmt, monthLabel, shiftMonth, sumByCurrency, thisMonth } from '../lib/format';
+import { fmt, monthLabel, shiftMonth, shortDate, sumByCurrency, thisMonth } from '../lib/format';
 import { EmptyState, ErrorCard, Icon, List, Money, Monies, Page, PageSkeleton, Sankey, Section } from '../ui';
 import type { SankeyNode } from '../ui/Chart';
 import { PersonAvatar } from './People';
@@ -9,6 +9,7 @@ import { PersonAvatar } from './People';
 const GROUP_HINT: Record<string, string> = {
   remit: 'Sent home from Saudi accounts to Indian ones', cards: 'Paying off credit cards', own: 'Moved between your own accounts',
   family: 'Support sent to family', to_people: 'Lent, or paid back, to people', from_people: 'Paid back to you, or lent to you',
+  unpaired: 'Transfers with only one side found. Pair each with its other leg so it is not counted twice.',
 };
 const sideLink = (s: MoveSide) => (s.kind === 'account' && s.id ? `/accounts/${s.id}` : s.kind === 'member' || s.kind === 'contact' ? `/people/${s.kind}/${s.id}` : null);
 
@@ -30,17 +31,38 @@ function MoveRow({ x }: { x: MoveLine }) {
   );
 }
 
+/** One transfer leg with no other side: Pair links it to the likeliest other leg. */
+function UnpairedRow({ x, onPaired }: { x: MoveLine; onPaired: () => void }) {
+  const pair = useWrite<{ to_txn_id: string; kind: string }>('POST', `/transactions/${x.txn_ids[0]}/link`);
+  const c = x.candidate;
+  return (
+    <div className="list-row no-icon move-row">
+      <div className="body">
+        <div className="move-path"><Side s={x.from} /><Icon name="chevR" size={14} className="muted" /><Side s={x.to} /></div>
+        <div className="sub">{c ? <>Likely <Money m={c.amount} /> on {c.account_name || 'another account'}, {shortDate(c.day)}</> : 'No other leg found yet'}</div>
+      </div>
+      <div className="end"><span className="amt"><Money m={x.amount} /></span>
+        {c && <button type="button" className="btn small" disabled={pair.isPending} onClick={() => pair.mutate({ to_txn_id: c.id, kind: 'transfer' }, { onSuccess: onPaired })}>
+          <Icon name="link" size={14} />Pair</button>}
+      </div>
+    </div>
+  );
+}
+
 const node = (s: MoveSide): SankeyNode => ({ key: `${s.kind}:${s.id ?? s.name}`, name: s.name, rank: s.country === 'SA' ? 0 : s.country === 'IN' ? 1 : 2 });
 const jump = (key: string) => document.getElementById(`grp-${key}`)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
 /** One Sankey per currency: band widths only ever compare amounts in the same currency. */
 function Flows({ groups }: { groups: Movements['groups'] }) {
-  const lines = groups.flatMap(g => g.items);
-  return <>{[...new Set(lines.map(x => x.amount.currency))].map(cur => (
+  const lines = groups.filter(g => g.key !== 'unpaired').flatMap(g => g.items);
+  return <>{[...new Set(lines.flatMap(x => [x.amount.currency, ...(x.received ? [x.received.currency] : [])]))].map(cur => (
     <div key={cur} className="glass card">
       <strong>{cur}</strong>
       <Sankey label={`Money moved in ${cur}`} onSelect={jump} format={v => fmt({ currency: cur, minor: v } as MoveLine['amount'], { compact: true })}
-        links={groups.flatMap(g => g.items.filter(x => x.amount.currency === cur).map(x => ({ id: g.key, from: node(x.from), to: node(x.to), value: Math.abs(x.amount.minor), text: fmt(x.amount) })))} />
+        links={groups.filter(g => g.key !== 'unpaired').flatMap(g => g.items.flatMap(x => {
+          const m = x.amount.currency === cur ? x.amount : x.received?.currency === cur ? x.received : null;  // a remittance shows in both currencies
+          return m ? [{ id: g.key, from: node(x.from), to: node(x.to), value: Math.abs(m.minor), text: fmt(m) }] : [];
+        }))} />
     </div>
   ))}</>;
 }
@@ -69,7 +91,7 @@ export default function MoneyPage() {
           {q.data!.groups.map(g => (
             <div key={g.key} id={`grp-${g.key}`}><Section title={g.title} action={<span className="caption num">{g.items.length > 1 ? 'Total ' : ''}<Monies items={sumByCurrency(g.items.map(x => x.amount))} /></span>}>
               <p className="caption" style={{ margin: '-4px 4px 0' }}>{GROUP_HINT[g.key]}</p>
-              <List>{g.items.map((x, i) => <MoveRow key={i} x={x} />)}</List>
+              <List>{g.items.map((x, i) => g.key === 'unpaired' ? <UnpairedRow key={x.txn_ids[0]} x={x} onPaired={() => q.refetch()} /> : <MoveRow key={i} x={x} />)}</List>
             </Section></div>
           ))}
           <p className="footnote" style={{ margin: '0 4px' }}>Each currency is totalled on its own; nothing is converted.</p>

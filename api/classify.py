@@ -17,6 +17,8 @@ from parse import FEES, categorize, compile_rules, merchant_of
 REVIEW_BELOW = 0.7  # confidence under this lands in the Review inbox
 LINK_DAYS = 4       # the two legs of a transfer at most this many days apart
 SMS_LINK_DAYS = 1   # two SMS legs: banks text within minutes, so a day is plenty
+FX_SLACK = 0.03     # a remittance lands within 3% of that day's rate (the bank's spread and fees)
+NEAR = 0.02         # repair: same-currency legs this close are a suggested pair (a fee came off)
 OWN_TRANSFER = 'Own transfer'
 RULES = compile_rules(json.loads((Path(__file__).parent.parent / 'rules.json').read_text(encoding='utf-8')))
 KIND_PURPOSE = {'emi': 'loan_payment', 'support': 'support', 'milestone': 'asset'}
@@ -70,51 +72,108 @@ def _at(s):
     return d if d.tzinfo else d.replace(tzinfo=timezone.utc)
 
 
-def _pair(hh, t):
-    """The other leg of a transfer for t, or None: opposite direction, another own account, same amount (or a
-    plausible FX conversion), close in time, and transfer words where two SMS are involved."""
+def day_rate(hh, day):
+    """₹ per SAR on `day` from fx_rates (the nearest stored day within a week), or None: no network call here."""
+    rows = hh.db.run("SELECT day, rate FROM fx_rates WHERE base = 'SAR' AND quote = 'INR' AND day >= :lo AND day <= :hi",
+                     lo=_shift(day, -7), hi=_shift(day, 7))
+    near = min(rows, key=lambda r: abs(date.fromisoformat(r['day']).toordinal() - date.fromisoformat(day).toordinal()), default=None)
+    return near and float(near['rate'])
+
+
+def _shift(day, k):
+    return date.fromordinal(date.fromisoformat(day).toordinal() + k).isoformat()
+
+
+def _fx_ok(hh, d, c):
+    """c is plausibly d converted: within 3% of that day's SAR→INR rate when one is stored, else inside FX_RATIO."""
+    ratio = c['amount_minor'] / d['amount_minor']
+    rate = (d['currency'], c['currency']) == ('SAR', 'INR') and day_rate(hh, d['day'])
+    if rate:
+        return abs(ratio / rate - 1) <= FX_SLACK
+    rng = server.FX_RATIO.get((d['currency'], c['currency']))
+    return bool(rng) and rng[0] <= ratio <= rng[1]
+
+
+def _pair(hh, t, loose=False):
+    """(other leg, status) of a transfer for t, or (None, None): opposite direction, another own account, and the same
+    bank reference, or the same amount (or a conversion at that day's rate) close in time with transfer words where two
+    SMS are involved. loose (the repair): both legs already read as transfers, and amounts up to 2% apart are 'suggested'."""
     if not t['account_id'] or (t['direction'] == 'debit' and server.PURCHASE.search(text_of(t))):
-        return None
-    lo, hi = (date.fromordinal(date.fromisoformat(t['day']).toordinal() + k).isoformat() for k in (-LINK_DAYS, LINK_DAYS))
+        return None, None
     rows = hh.run(SELECT + "WHERE t.household_id = :hid AND t.direction = :d AND t.account_id IS NOT NULL AND t.account_id != :a "
                   "AND t.deleted_at IS NULL AND t.day >= :lo AND t.day <= :hi AND t.id != :id "
                   "AND t.id NOT IN (SELECT from_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer') "
                   "AND t.id NOT IN (SELECT to_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer') "
                   "AND t.id NOT IN (SELECT txn_id FROM txn_meta WHERE household_id = :hid AND set_by = 'user' AND purpose != 'transfer')",
-                  d='credit' if t['direction'] == 'debit' else 'debit', a=t['account_id'], lo=lo, hi=hi, id=t['id'])
+                  d='credit' if t['direction'] == 'debit' else 'debit', a=t['account_id'], lo=_shift(t['day'], -LINK_DAYS),
+                  hi=_shift(t['day'], LINK_DAYS), id=t['id'])
     debit_first = t['direction'] == 'debit'
     best = None
     for o in rows:
         d, c = (t, o) if debit_first else (o, t)
         if d is o and server.PURCHASE.search(text_of(o)):
             continue
-        words_d, words_c = (called_transfer(x) or server.transfer_like({'body': text_of(x)}) for x in (d, c))
-        sms = d['source'] == 'sms' and c['source'] == 'sms'
-        if d['currency'] == c['currency']:
-            if d['amount_minor'] != c['amount_minor'] or not _within(d, c, SMS_LINK_DAYS if sms else LINK_DAYS):
+        if loose and o['meta_purpose'] != 'transfer':
+            continue
+        rank, status = 0, 'confirmed'  # rank: 0 same bank reference, 1 exact amount or FX, 2 within 2% (suggested)
+        if not (t['bank_ref'] and t['bank_ref'] == o['bank_ref']):
+            words_d, words_c = (loose or called_transfer(x) or server.transfer_like({'body': text_of(x)}) for x in (d, c))
+            sms = d['source'] == 'sms' and c['source'] == 'sms'
+            if d['currency'] == c['currency']:
+                if not _within(d, c, SMS_LINK_DAYS if sms else LINK_DAYS) or not (words_d and words_c if sms else words_d or words_c):
+                    continue
+                if d['amount_minor'] == c['amount_minor']:
+                    rank = 1
+                elif loose and abs(d['amount_minor'] - c['amount_minor']) <= NEAR * max(d['amount_minor'], c['amount_minor']):
+                    rank, status = 2, 'suggested'
+                else:
+                    continue
+            elif words_d and _fx_ok(hh, d, c):
+                rank = 1
+            else:
                 continue
-            if not (words_d and words_c if sms else words_d or words_c):
-                continue
-        else:
-            rng = server.FX_RATIO.get((d['currency'], c['currency']))
-            if not rng or not rng[0] <= c['amount_minor'] / d['amount_minor'] <= rng[1] or not words_d:
-                continue
-        gap = abs((_at(t['occurred_at']) - _at(o['occurred_at'])).total_seconds())
-        if best is None or gap < best[0]:
-            best = (gap, o)
-    return best and best[1]
+        key = (rank, abs((_at(t['occurred_at']) - _at(o['occurred_at'])).total_seconds()))
+        if best is None or key < best[0]:
+            best = (key, o, status)
+    return (best[1], best[2]) if best else (None, None)
 
 
-def link_pair(hh, t, ctx):
-    """Link t to its other transfer leg when there is one; that leg is classified as a transfer after. The other leg or None."""
-    other = _pair(hh, t)
+def link_pair(hh, t, ctx, loose=False):
+    """Link t to its other transfer leg when there is one; a confirmed other leg is classified as a transfer after.
+    The other leg or None."""
+    other, status = _pair(hh, t, loose)
     if other:
         d, c = (t, other) if t['direction'] == 'debit' else (other, t)
-        hh.insert('txn_links', kind='transfer', from_txn=d['id'], to_txn=c['id'], set_by='rule', created_at=now(),
+        hh.insert('txn_links', kind='transfer', from_txn=d['id'], to_txn=c['id'], set_by='rule', created_at=now(), status=status,
                   fx_rate=None if d['currency'] == c['currency'] else round(c['amount_minor'] / d['amount_minor'], 6))
-        ctx.setdefault('also', []).append(other['id'])
+        if status == 'confirmed':
+            ctx.setdefault('also', []).append(other['id'])
         ctx.get('linked', set()).update((d['id'], c['id']))
+        ctx.setdefault('made', []).append({'from_txn': d['id'], 'to_txn': c['id'], 'status': status})
     return other
+
+
+def repair(hh, dry_run=True):
+    """Pair every transfer leg that has no other side yet (POST /api/transfers/repair): inserts links only, so a rerun
+    adds nothing new. A dry run counts what it would link and rolls back."""
+    class DryRun(Exception):
+        pass
+    ctx = {'linked': set()}
+    try:
+        with hh.db.tx():
+            ctx['linked'] = {x for l in hh.run("SELECT from_txn, to_txn FROM txn_links WHERE household_id = :hid AND kind = 'transfer'")
+                             for x in (l['from_txn'], l['to_txn'])}
+            for t in hh.run(SELECT + "WHERE t.household_id = :hid AND t.deleted_at IS NULL AND m.purpose = 'transfer' "
+                            "ORDER BY t.occurred_at, t.id"):
+                if t['id'] not in ctx['linked']:
+                    link_pair(hh, t, ctx, loose=True)
+            if dry_run:
+                raise DryRun
+    except DryRun:
+        pass
+    made = ctx.get('made', [])
+    return {'dry_run': dry_run, 'confirmed': sum(m['status'] == 'confirmed' for m in made),
+            'suggested': sum(m['status'] == 'suggested' for m in made), 'pairs': made[:200]}
 
 
 def _linked(hh, tid):

@@ -44,7 +44,7 @@ export interface TxnTags {
   movement: Movement; category: string; subcategory: string; country: string; account: { id: string; name: string | null } | null;
   person: { kind: string; id: string; name: string } | null; context: { kind: string; id: string | null } | null;
 }
-export interface TxnDetail extends Txn { raw: { sender: string; body: string } | null; links: { id: string; kind: string; other_txn_id: string; role: 'from' | 'to'; set_by: string }[];
+export interface TxnDetail extends Txn { raw: { sender: string; body: string } | null; links: { id: string; kind: string; other_txn_id: string; role: 'from' | 'to'; set_by: string; status?: 'confirmed' | 'suggested' }[];
   splits: { id: string; member_id: string | null; contact_id: string | null; name: string; share: Money; settled: boolean }[]; claim: { id: string; name: string; status: string } | null;
   trips?: { id: string; name: string; status: string }[] }
 /** "Someone else used this card" kept as a rule (api-v3.md "Ledger"). */
@@ -187,7 +187,8 @@ export interface PlanMonth { month: string; income: Money; out: Money; surplus: 
   move_to_india: { amount: Money; inr: Money; by: string | null; from: string | null; to: string | null } | null; india: { due: Money; cash: Money } }
 export interface MonthPlan { currency: Currency; fx: { SAR_INR: number }; months: PlanMonth[] }
 export interface MoveSide { kind: 'account' | 'member' | 'contact' | 'other'; id: string | null; name: string; country: string | null; account_kind?: string }
-export interface MoveLine { group: string; from: MoveSide; to: MoveSide; amount: Money; received: Money | null; count: number; txn_ids: string[] }
+export interface MoveLine { group: string; from: MoveSide; to: MoveSide; amount: Money; received: Money | null; count: number; txn_ids: string[]; candidate?: Txn | null }
+export interface SuggestedTransfer { link_id: string; from: Txn; to: Txn }
 export interface Movements { month: string; currency: Currency; groups: { key: string; title: string; total: Money; items: MoveLine[] }[] }
 export interface SharedSpend { txn: Txn; share: Money; settled: boolean; splits: { member_id: string | null; contact_id: string | null; share_minor: number }[] }
 export interface PersonLedger { person: Person; shared: SharedSpend[]; sent: Txn[]; received: Txn[]; shared_costs: { day: string; what: string; amount: Money }[];
