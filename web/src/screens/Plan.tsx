@@ -51,10 +51,10 @@ export default function PlanPage() {
   );
 }
 
-const LINE_GROUPS: [PlanLine['kind'], string][] = [['commitment', 'Bills & commitments'], ['emi', 'Loan EMIs'], ['card', 'Card statements'], ['person', 'Owed to people'],
+const LINE_GROUPS: [PlanLine['kind'], string][] = [['commitment', 'Bills & commitments'], ['emi', 'Loan EMIs'], ['bnpl', 'Pay later · Tabby, Tamara'], ['card', 'Card statements'], ['person', 'Owed to people'],
   ['revolving', 'Revolving debt · costs interest, not due'], ['fund', 'Set aside · from what is left']];
 const when = (d: string | null) => (d ? new Date(d + 'T00:00:00').toLocaleDateString('en', { day: 'numeric', month: 'short' }) : '');
-const WATER: [PlanLine['kind'], string, string][] = [['emi', 'EMIs', '#5e5ce6'], ['card', 'Cards', '#ff9f0a'], ['commitment', 'Recurring', '#bf5af2'], ['person', 'People', '#40c8e0']];
+const WATER: [PlanLine['kind'], string, string][] = [['emi', 'EMIs', '#5e5ce6'], ['bnpl', 'Pay later', '#64d2ff'], ['card', 'Cards', '#ff9f0a'], ['commitment', 'Recurring', '#bf5af2'], ['person', 'People', '#40c8e0']];
 
 /** Salary down to the gap: each kind of due takes its part. */
 export function PlanWaterfall({ m }: { m: PlanMonth }) {

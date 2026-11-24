@@ -228,6 +228,13 @@ def _plan_month(ctx, m, look, india_cash, people):
             line('commitment', c['name'], engine.your_share(c), c['currency'], last, c['account_id'], f"/recurring?commitment={c['id']}", paid=True,
                  country=c['country'])
     for l in ctx['liabs']:
+        if l['schedule']:  # a pay-later plan: its dated instalments; the earliest are the ones paid so far
+            for i, x in enumerate(l['schedule']):
+                if x['due_on'][:7] == m and not l['closed_at']:
+                    paid = bool(x['paid_txn_id']) or i < len(l['payments']) or l['outstanding_minor'] <= 0
+                    line('bnpl', l['name'], x['amount_minor'], l['currency'], x['due_on'], l['account_id'], '/plan#debts', paid=paid,
+                         overdue=this and x['due_on'] < today, ref=l['id'])
+            continue
         cons = l['construction']
         emi = cons['pre_emi'] if cons and cons['phase'] == 'pre_emi' else l['emi_minor']
         if l['closed_at'] or l['outstanding_minor'] <= 0 or not emi or l['kind'] == 'credit_card' or (l['end_on'] and l['end_on'][:7] < m):

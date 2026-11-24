@@ -97,8 +97,12 @@ def load(req):
         if t and (s['member_id'] is None or s['member_id'] != t['member_id']):  # rows are other people's shares
             theirs[s['txn_id']] += s['share_minor']
     liabs = hh.run('SELECT * FROM liabilities WHERE household_id = :hid ORDER BY created_at, id')
+    sched = defaultdict(list)  # dated instalments (pay-later plans)
+    for x in hh.run('SELECT * FROM liability_schedule WHERE household_id = :hid ORDER BY due_on'):
+        sched[x['liability_id']].append(x)
     for l in liabs:  # a loan you share with its holder: your share is what you owe (the whole loan stays in l['loan'])
         l['loan'] = {k: l[k] for k in ('principal_minor', 'opening_balance_minor', 'emi_minor')}
+        l['schedule'] = sched[l['id']]
         l.update({k: round(v * (l.get('my_share_pct') or 100) / 100) for k, v in l['loan'].items()})
     commits = hh.run('SELECT * FROM commitments WHERE household_id = :hid AND ended_at IS NULL ORDER BY next_due, id')
     assets = hh.run('SELECT * FROM assets WHERE household_id = :hid AND sold_at IS NULL ORDER BY created_at, id')

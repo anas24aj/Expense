@@ -199,7 +199,15 @@ def infer(hh, t, ctx):
                            person_member_id=c['for_member_id'] if c['kind'] == 'support' else None)
         for l in ctx['liabilities']:
             if l['match_pattern'] and l['match_pattern'].lower() in text and l['currency'] == t['currency']:
+                if l['kind'] == 'bnpl':  # a pay-later instalment: the purchase was the spend
+                    return out('transfer', OWN_TRANSFER, 0.9, liability_id=l['id'])
                 return out('loan_payment', 'Rent & EMI', 0.9, liability_id=l['id'])
+        if server.BNPL.search(text) and t.get('account_kind') not in ('credit_card', 'bnpl'):
+            # shortcut: the first open plan with this instalment amount takes it; two same-size plans share by order
+            for l in ctx['liabilities']:
+                if l['kind'] == 'bnpl' and l['currency'] == t['currency'] and t['day'] > l['as_of'] and l['emi_minor'] \
+                        and abs(t['amount_minor'] - l['emi_minor']) <= l['emi_minor'] * NEAR:
+                    return out('transfer', OWN_TRANSFER, 0.85, liability_id=l['id'])
         for a in ctx['assets']:
             if a['match_pattern'] and a['match_pattern'].lower() in text:
                 return out('asset', t['category'] or 'Other', 0.85, asset_id=a['id'])

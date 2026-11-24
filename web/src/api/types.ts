@@ -179,7 +179,7 @@ export interface NetCountry { code: 'SA' | 'IN' | 'OTHER'; currency: Currency; c
 export interface NetWorth { currency: Currency; fx: { SAR_INR: number; at: string | null }; assets: Money; liabilities: Money; net: Money; countries: NetCountry[];
   losses: { month: Money; year: Money; loan_interest_month: Money; items: Txn[];
     by_currency?: { currency: Currency; month: Money; year: Money; loan_interest_month: Money }[] }; history?: { month: string; net: Money }[] }
-export interface PlanLine { kind: 'commitment' | 'emi' | 'card' | 'revolving' | 'person' | 'fund'; name: string; amount: Money; base: Money; day: string | null; country: string;
+export interface PlanLine { kind: 'commitment' | 'emi' | 'bnpl' | 'card' | 'revolving' | 'person' | 'fund'; name: string; amount: Money; base: Money; day: string | null; country: string;
   account_id: string | null; account_name: string | null; paid: boolean; counted: boolean; link: string; note?: string | null; overdue?: boolean; ref?: string | null }
 export interface PlanMonth { month: string; income: Money; out: Money; surplus: Money; short: Money | null; lines: PlanLine[]; revolving?: Money;
   by_currency?: { currency: Currency; income: Money; out: Money; revolving: Money; left: Money }[]; // each currency on its own, never added

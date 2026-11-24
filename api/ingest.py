@@ -9,6 +9,7 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+import engine
 import server  # v2 SMS knowledge: SECRET, AD_SENDER, account-kind words, balance and card-reminder patterns
 from api import classify, ledger, valid
 from api.app import ApiError, route
@@ -118,9 +119,14 @@ def _pay_later(hh, body, day):
     part = round(owed / n)
     name = f"Pay later · {' '.join(store.group(1).split()) if store else 'purchase'}"[:60]
     if not hh.one("SELECT id FROM liabilities WHERE household_id = :hid AND kind = 'bnpl' AND name = :n AND as_of = :d", n=name, d=day):
-        hh.insert('liabilities', kind='bnpl', name=name, lender=store and ' '.join(store.group(1).split())[:60] or '',
-                  currency='INR' if cur.upper().startswith(('INR', 'RS', '₹')) else 'SAR', principal_minor=owed,
-                  opening_balance_minor=owed - part, as_of=day, emi_minor=part, due_day=min(28, int(day[8:])), start_on=day, created_at=now())
+        dues = [engine.add_months(day, k) for k in range(1, n)]  # the first part is paid at checkout; the rest monthly
+        l = hh.insert('liabilities', kind='bnpl', name=name, lender=store and ' '.join(store.group(1).split())[:60] or '',
+                      currency='INR' if cur.upper().startswith(('INR', 'RS', '₹')) else 'SAR', principal_minor=owed,
+                      opening_balance_minor=owed - part, as_of=day, emi_minor=part, due_day=min(28, int(day[8:])), start_on=day,
+                      end_on=dues[-1], created_at=now())
+        for k, d in enumerate(dues, 1):
+            hh.insert('liability_schedule', liability_id=l['id'], due_on=d, amount_minor=owed - part * (n - 1) if k == n - 1 else part,
+                      created_at=now())
     return True
 
 

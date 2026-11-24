@@ -120,5 +120,30 @@ class MoneyModelTest(test_v3_plan.PlanTest):
         self.assertIsNone(self.db.one('SELECT id FROM txn_links WHERE to_txn = :f', f=far))
 
 
+    def test_pay_later_schedule(self):
+        """A Tabby/Tamara plan has dated instalments: Plan shows each in its month, and paying one is a transfer that
+        ticks it off (the purchase was the spend)."""
+        from datetime import datetime
+        from api import ingest
+        bought = self.day(40)
+        ingest.ingest_sms(self.hh(), 'Tabby', 'Split in 4 payment confirmation: Store: Jarir Order: 400.00 SAR',
+                          datetime.fromisoformat(bought + 'T12:00:00+03:00'), member_id=self.member['id'])
+        l = self.db.one("SELECT * FROM liabilities WHERE kind = 'bnpl'")
+        rows = self.db.run('SELECT due_on, amount_minor FROM liability_schedule WHERE liability_id = :l ORDER BY due_on', l=l['id'])
+        from engine import add_months
+        self.assertEqual([(r['due_on'], r['amount_minor']) for r in rows], [(add_months(bought, k), 100_00) for k in (1, 2, 3)])
+        self.assertEqual(l['end_on'], add_months(bought, 3))
+        paid = self.on(self.bank, 100_00, 'debit', 'TABBY instalment', add_months(bought, 1))
+        classify.reclassify(self.hh())
+        self.assertEqual((self.meta(paid)['purpose'], self.meta(paid)['liability_id']), ('transfer', l['id']))
+        months = self.ok('GET', '/insights/plan', query='months=3')['months']
+        bnpl = {m['month']: [(x['day'], x['amount']['minor'], x['paid']) for x in m['lines'] if x['kind'] == 'bnpl'] for m in months}
+        for m, got in bnpl.items():
+            want = [(d, 100_00, d == add_months(bought, 1)) for d in (add_months(bought, k) for k in (1, 2, 3)) if d[:7] == m]
+            self.assertEqual(got, want)
+        self.assertTrue(any(bnpl.values()))
+        self.assertEqual(self.db.one("SELECT COUNT(*) AS n FROM liability_schedule")['n'], 3)
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)
