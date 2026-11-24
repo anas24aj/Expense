@@ -86,15 +86,14 @@ def history(ctx, net_now, months=6):
 
 
 def losses(ctx):
-    """Money lost to charges: card interest, bank and FX fees (purpose fee), this month and over the last 12 months,
-    with the interest part of loan EMIs kept apart (it is the price of the loan, not a mistake)."""
-    month, since = ctx['today'][:7], engine.add_months(ctx['today'], -12)
-    fees = [t for t in ctx['txns'] if t['purpose'] == 'fee' and t['direction'] == 'debit' and t['day'] > since]
-    charge = [t for t in fees if not t['id'].endswith(':interest')]
-    total = lambda rows: _M(sum(_conv(ctx, t['amount_minor'], t['currency']) for t in rows), ctx['cur'])
-    recent = sorted(charge, key=lambda t: (t['day'], t['id']), reverse=True)[:10]
-    return {'month': total([t for t in charge if t['day'][:7] == month]), 'year': total(charge),
-            'loan_interest_month': total([t for t in fees if t['id'].endswith(':interest') and t['day'][:7] == month]),
+    """Money lost to charges (card interest, EMI interest, bank and FX fees), this month and over the last 12 months:
+    insights.spend_split, the same figure as Month's "lost", with the EMI interest part shown as "of which"."""
+    month = ctx['today'][:7]
+    splits = [insights.spend_split(ctx, engine.add_months(month, -k))[1] for k in range(12)]
+    fees = [t for t in ctx['txns'] if t['purpose'] == 'fee' and t['direction'] == 'debit' and not t['id'].endswith(':interest')]
+    recent = sorted(fees, key=lambda t: (t['day'], t['id']), reverse=True)[:10]
+    return {'month': _M(sum(splits[0].values()), ctx['cur']), 'year': _M(sum(sum(x.values()) for x in splits), ctx['cur']),
+            'loan_interest_month': _M(splits[0].get('Loan interest', 0), ctx['cur']),
             'items': plan.txn_views(ctx, [ctx['by_id'][t['id']] for t in recent if t['id'] in ctx['by_id']])}
 
 

@@ -24,6 +24,7 @@ TXN_SQL = ('SELECT t.*, m.purpose, m.confidence, m.set_by, m.person_member_id, m
 CARD_KINDS = ('credit_card', 'bnpl')
 CARD_RATE_BP = {'INR': 3600, 'SAR': 3000}  # a card's yearly rate when the card has none: Indian ~3%/month, Saudi ~2.5%
 LOSS_CATEGORIES = {'Interest & late fees', 'FX markup & VAT', 'Bank fees', 'Fees & interest'}
+FEE_ONLY = {'FX markup & VAT', 'Bank fees'}  # losses, but not interest: they stay out of a card's interest and rate (GST/IGST is a bank fee)
 
 
 def card_rate(rate_bp, currency):
@@ -228,7 +229,8 @@ def load(req):
     loans = [{'id': l['id'], 'name': l['name'], 'kind': 'card' if l['kind'] == 'credit_card' else 'loan', 'balance_now': l['outstanding_minor'],
               'rate_bp': l['rate_bp'], 'emi_minor': l['emi_minor'], 'currency': l['currency'], 'pattern': l['match_pattern'], 'liability_kind': l['kind'],
               'pre_emi_minor': (l['construction'] or {}).get('pre_emi', 0), 'emi_from': l['emi_from'] if l['construction'] else '',
-              'account_id': l['account_id']}
+              'account_id': l['account_id'], 'profit_method': l.get('profit_method') or 'reducing',
+              'principal_minor': l['principal_minor'] or l['opening_balance_minor']}
              for l in liabs if not l['closed_at'] and l['outstanding_minor'] > 0]
     tracked = {l['account_id'] for l in liabs if l['account_id'] and not l['closed_at']}
     loans += [{'id': a['id'], 'name': ledger.label(a['institution'], a['name'], a['last4']),
@@ -236,7 +238,10 @@ def load(req):
                'pattern': '', 'liability_kind': 'credit_card', 'pre_emi_minor': 0, 'emi_from': '', 'account_id': a['id']}
               for a in accts if a['kind'] == 'credit_card' and a['id'] not in tracked and a['balance'] and a['balance']['minor'] < 0]
     acct_rate = {a['id']: a['rate_bp'] for a in accts}
+    acct_min = {a['id']: (a.get('min_due') or {}).get('minor') for a in accts}  # the statement's minimum, in the card's currency
     for l in loans:
+        if l['kind'] == 'card' and acct_min.get(l['account_id']):
+            l['min_due_minor'] = acct_min[l['account_id']]
         l.update(interest_of(l, acct_rate.get(l['account_id']), l['account_id'], txns, today, r))
     s = settings(hh)
     eng_settings = {'salary': s['salary_minor'] / 100 if s['salary_minor'] else None, 'salary_currency': s['salary_currency'] or cur,
@@ -256,16 +261,23 @@ def load(req):
 
 def interest_of(l, acct_rate_bp, account_id, txns, today, r):
     """One debt's interest a month, the one figure Home, Month, Wealth and the debt plan show, and the yearly rate the
-    plan runs on. A card: the interest and fees actually charged on its account, averaged over the 3 full months before
-    this one (months with no activity on it are left out); its rate is its own (rate_bp), else charges × 12 ÷ balance,
-    else the usual one for its country (rate_assumed). A loan: its schedule (outstanding × rate ÷ 12)."""
+    plan runs on. A card: the interest actually charged on its account (bank fees, FX markup and VAT left out), averaged
+    over the 3 full months before this one, or the last 3 with this one once this month's charge is in (months with no
+    activity on it are left out); its rate is its own (rate_bp), else charges × 12 ÷ balance,
+    else the usual one for its country (rate_assumed). A loan: its schedule (outstanding × rate ÷ 12;
+    a flat-rate loan: principal × rate ÷ 12)."""
     bal = max(0, l['balance_now'])
     if l['liability_kind'] not in CARD_KINDS:
-        return {'interest_minor': round(bal * (l['rate_bp'] or 0) / 120000), 'rate_assumed': False, 'interest_source': 'schedule'}
+        on = l['principal_minor'] if l.get('profit_method') == 'flat' and bal else bal  # Murabaha: the profit stays flat on the principal
+        return {'interest_minor': round(on * (l['rate_bp'] or 0) / 120000), 'rate_assumed': False, 'interest_source': 'schedule'}
+    mine = [t for t in txns if account_id and t['account_id'] == account_id]
+    charge = lambda t: t['direction'] == 'debit' and is_loss(t) and t['category'] not in FEE_ONLY
     months = {engine.add_months(today[:7], -k) for k in (1, 2, 3)}
-    rows = [t for t in txns if account_id and t['account_id'] == account_id and t['day'][:7] in months]
+    if any(charge(t) and t['day'][:7] == today[:7] for t in mine):  # this month's statement already charged: it counts
+        months = {engine.add_months(today[:7], -k) for k in (0, 1, 2)}
+    rows = [t for t in mine if t['day'][:7] in months]
     seen = {t['day'][:7] for t in rows}
-    charged = sum(engine.conv(t['amount_minor'], t['currency'], l['currency'], r) for t in rows if t['direction'] == 'debit' and is_loss(t)) / max(1, len(seen))
+    charged = sum(engine.conv(t['amount_minor'], t['currency'], l['currency'], r) for t in rows if charge(t)) / max(1, len(seen))
     own = l['rate_bp'] or acct_rate_bp
     if own:
         rate, source = own, 'rate'
@@ -306,7 +318,8 @@ def _liability_calc(l, txns, r, tranches=None, today=''):
         mine = [t for t in (txns if tranches is not None else after) if t['liability_id'] == l['id'] and t['direction'] == 'debit']
         walk = [{'id': t['id'], 'day': t['day'], 'amount': round(engine.conv(t['amount_minor'], t['currency'], l['currency'], r))} for t in mine]
         out = [(d, a) for d, a, _ in tranches or () if d <= today]
-        bal, split = engine.loan_walk(0 if tranches is not None else bal, l['rate_bp'], walk, out)
+        flat_on = (l['principal_minor'] or l['opening_balance_minor']) if l.get('profit_method') == 'flat' else 0
+        bal, split = engine.loan_walk(0 if tranches is not None else bal, l['rate_bp'], walk, out, flat_on)
         for t, w in zip(mine, walk):
             if t['currency'] == l['currency']:
                 interest[t['id']] = split[t['id']]
@@ -468,14 +481,16 @@ def payoff(ctx, q):
     surplus = lookahead(ctx, 12)['extra_to_debt']['minor']
     debts = [{'id': l['id'], 'name': l['name'], 'kind': l['kind'], 'balance': round(engine.conv(l['balance_now'], l['currency'], cur, r)),
               'rate_bp': l['rate_bp'], 'rate_assumed': l.get('rate_assumed', False), 'local': M(l['balance_now'], l['currency']),
-              'emi': round(engine.conv(engine.emi_in(l, today[:7]), l['currency'], cur, r))} for l in ctx['loans']]
-    plan = engine.payoff(debts, surplus, prepay, spend)
+              'emi': round(engine.conv(engine.emi_in(l, today[:7]), l['currency'], cur, r)),
+              'min': round(engine.conv(l.get('min_due_minor') or 0, l['currency'], cur, r))} for l in ctx['loans']]
+    strategy = ctx['eng_settings'].get('debt_strategy') or 'avalanche'
+    plan = engine.payoff(debts, surplus, prepay, spend, strategy=strategy)
     try:
         extra = int(q.get('extra_minor') or 1000_00)  # "paying extra": this much a month on top of the free money
     except ValueError:
         raise ApiError(400, 'extra_minor must be a whole number')
-    fast = engine.payoff(debts, max(0, surplus) + max(0, extra), prepay, spend)
-    base = engine.payoff(debts, surplus, prepay) if spend else plan
+    fast = engine.payoff(debts, max(0, surplus) + max(0, extra), prepay, spend, strategy=strategy)
+    base = engine.payoff(debts, surplus, prepay, strategy=strategy) if spend else plan
     month = lambda n: engine.add_months(today[:7], n) if n is not None else None
     names = {d['id']: d['name'] for d in debts}
     cards = [d for d in debts if d['kind'] == 'card']
@@ -487,7 +502,7 @@ def payoff(ctx, q):
     notes.append('Interest a month is what the cards really charged (average of the last 3 months) and the loans’ schedules.')
     notes.append(f'Free money for debt: {engine.fmt(surplus, cur)} a month, the next 12 months’ average after EMIs, bills and everyday spending.')
     if surplus <= 0:
-        notes.append('Nothing is left after EMIs and bills, so the cards only grow. Cut spending or move a set-aside to start.')
+        notes.append('Nothing is left after EMIs and bills, so the cards get only their minimum and clear slowly. Cut spending or move a set-aside to speed up.')
     return {'currency': cur, 'surplus': M(surplus, cur), 'prepay': prepay, 'spend': M(spend, cur),
             'cards': {'months': plan['cards_months'], 'month': month(plan['cards_months'])},
             'debt_free': {'months': plan['debt_months'], 'month': month(plan['debt_months'])},

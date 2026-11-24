@@ -15,25 +15,25 @@ class PayoffMathTest(unittest.TestCase):
         debts = [{'id': 'card', 'kind': 'card', 'balance': 10000_00, 'rate_bp': 3600, 'emi': 0},
                  {'id': 'loan', 'kind': 'loan', 'balance': 20000_00, 'rate_bp': 1200, 'emi': 2000_00}]
         p = engine.payoff(debts, 3000_00)
-        # month 1: card 10,000 + 3% = 10,300, less 3,000 → 7,300; then 7,519 → 4,519; 4,654.57 → 1,654.57; 1,704.21 → cleared in month 4
+        # month 1: card 10,000 + 3% = 10,300, less its 5% minimum (500) and the 3,000 → 6,800; 3,504; 109.12; cleared in month 4
         self.assertEqual(p['cards_months'], 4)
         self.assertEqual(p['cleared']['card'], 4)
-        self.assertEqual(p['timeline'][0]['cards'], 7300_00)
+        self.assertEqual(p['timeline'][0]['cards'], 6800_00)
         self.assertEqual(p['timeline'][0]['interest'], 300_00 + 200_00)
         # the loan never got more than its EMI while the card ran: 20,000 → 20,200 − 2,000 = 18,200 after month 1
         self.assertEqual(p['timeline'][0]['loans'], 18200_00)
         self.assertIsNotNone(p['debt_months'])
         self.assertLess(engine.payoff(debts, 3000_00, prepay_loans=True)['debt_months'], p['debt_months'])
 
-    def test_no_surplus_never_clears_the_card(self):
-        p = engine.payoff([{'id': 'c', 'kind': 'card', 'balance': 1000_00, 'rate_bp': 3600, 'emi': 0}], 0, cap=24)
-        self.assertIsNone(p['cards_months'])
-        self.assertIsNone(p['debt_months'])
+    def test_no_surplus_pays_only_the_minimum(self):
+        card = [{'id': 'c', 'kind': 'card', 'balance': 1000_00, 'rate_bp': 3600, 'emi': 0}]
+        self.assertEqual(engine.payoff(card, 0, cap=24)['cards_months'], 13)  # 100 a month against 3% interest
+        self.assertIsNone(engine.payoff(card, 0, cap=12)['debt_months'])
 
     def test_spending_now_delays(self):
         debts = [{'id': 'c', 'kind': 'card', 'balance': 6000_00, 'rate_bp': 3600, 'emi': 0}]
         before, after = engine.payoff(debts, 2000_00), engine.payoff(debts, 2000_00, spend_now=4000_00)
-        self.assertEqual(before['cards_months'], 4)
+        self.assertEqual(before['cards_months'], 3)  # 2,000 + its 300 minimum a month
         self.assertGreater(after['cards_months'], before['cards_months'])
         self.assertGreater(after['interest'], before['interest'])
 
@@ -132,10 +132,10 @@ class CoreFeaturesTest(test_v3_plan.PlanTest):
             self.db.run('UPDATE transactions SET account_id = :a WHERE id = :t', a=card, t=t)
             self.ok('PATCH', f'/transactions/{t}', {k: v for k, v in (('purpose', purpose), ('category', cat)) if v})
         c = self.ok('GET', f'/insights/card/{card}')
-        self.assertEqual((c['owed'], c['used_pct'], c['rate_bp'], c['rate_assumed']), (M(1200_00), 12, 3000, True))
+        self.assertEqual((c['owed'], c['used_pct'], c['rate_bp'], c['rate_assumed']), (M(1200_00), 12, 5000, False))  # this month's 50 charge × 12 ÷ 1,200
         self.assertEqual(len(c['months']), 6)
         self.assertEqual((c['months'][-1]['spent'], c['months'][-1]['lost'], c['months'][-1]['paid']), (M(400_00), M(50_00), M(300_00)))
-        self.assertEqual(c['interest_month'], M(30_00))
+        self.assertEqual(c['interest_month'], M(50_00))  # the charge actually made
         self.assertIsNotNone(c['statement'])
         bare = self.acct('credit_card', 'Riyad', 'SAR', 'SA', None)
         b = self.ok('GET', f'/insights/card/{bare}')

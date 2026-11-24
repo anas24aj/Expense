@@ -161,7 +161,7 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
       <Link to="/activity?purpose=fee" className="glass card" style={{ color: 'inherit' }}>
         <span className="card-title" style={{ margin: 0 }}>Lost to fees &amp; interest</span>
         <div style={{ font: '700 30px var(--font-display)', letterSpacing: '-.02em', marginTop: 6 }} className={`num ${n.losses.month.minor ? 'neg' : ''}`}>{fmt(n.losses.month)}</div>
-        <p className="caption">this month · <Money m={n.losses.year} /> in 12 months{n.losses.loan_interest_month.minor ? <> · loan interest <Money m={n.losses.loan_interest_month} /> extra</> : null}</p>
+        <p className="caption">this month · <Money m={n.losses.year} /> in 12 months{n.losses.loan_interest_month.minor ? <> · of which loan interest <Money m={n.losses.loan_interest_month} /></> : null}</p>
       </Link>
 
       {urgent.length > 0 && <List className="span-2">{urgent.map((a, i) => (

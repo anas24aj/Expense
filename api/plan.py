@@ -23,7 +23,7 @@ SPECS = {
     'liabilities': ({'kind': LIAB_KINDS, 'name': 'text', 'lender': 'text', 'currency': 'cur', 'principal_minor': 'int',
                      'opening_balance_minor': 'int', 'as_of': 'day', 'rate_bp': 'int', 'emi_minor': 'int', 'due_day': 'int',
                      'start_on': 'day', 'end_on': 'day', 'emi_from': 'day', 'match_pattern': 'text', 'account_id': 'ref', 'contact_id': 'ref', 'member_id': 'ref',
-                     'holder_contact_id': 'ref', 'my_share_pct': 'int'},
+                     'holder_contact_id': 'ref', 'my_share_pct': 'int', 'profit_method': ('reducing', 'flat')},
                     ('kind', 'name', 'currency')),
     'commitments': ({'name': 'text', 'kind': COMMIT_KINDS, 'amount_minor': 'int', 'currency': 'cur', 'cycle_months': (0, 1, 3, 6, 12),
                      'next_due': 'day', 'end_on': 'day', 'country': 'text', 'match_pattern': 'text', 'account_id': 'ref',
@@ -146,8 +146,9 @@ def liability_json(l, ctx):
     if out <= 0:
         payoff = (l['payments'][-1]['day'] if l['payments'] else ctx['today'])[:7]
     elif l['emi_minor'] and not l['closed_at']:
-        import server
-        months = server.plan([{'id': 1, 'balance_now': out, 'rate_bp': l['rate_bp'], 'emi_minor': l['emi_minor']}], 0)['months']
+        d = insights.debt_of(ctx, l['id']) or {}
+        months = engine.payoff([{'id': 1, 'kind': 'loan', 'balance': out, 'rate_bp': l['rate_bp'], 'emi': l['emi_minor'],
+                                 'flat': d.get('interest_minor') if l.get('profit_method') == 'flat' else None}], 0)['debt_months']
         payoff = engine.add_months(ctx['today'][:7], months) if months is not None else None
     principal = l['principal_minor'] or l['opening_balance_minor']
     cons = l.get('construction')
@@ -164,7 +165,8 @@ def liability_json(l, ctx):
             'member_id': l['member_id'], 'match_pattern': l['match_pattern'], 'closed': bool(l['closed_at']),
             'payments': [{'txn_id': p['txn_id'], 'day': p['day'], 'amount': M(p['amount'], cur), 'interest': M(p['interest'], cur),
                           'principal': M(p['amount'] - p['interest'], cur)} for p in l['payments']],
-            'holder_contact_id': l.get('holder_contact_id'), 'my_share_pct': l.get('my_share_pct') or 100, 'shared': _shared_loan(l, ctx)}
+            'holder_contact_id': l.get('holder_contact_id'), 'my_share_pct': l.get('my_share_pct') or 100, 'shared': _shared_loan(l, ctx),
+            'profit_method': l.get('profit_method') or 'reducing'}
 
 
 def _shared_loan(l, ctx):

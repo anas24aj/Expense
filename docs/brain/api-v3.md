@@ -105,7 +105,7 @@ Trip totals also carry `fees` (bank/FX fees and their VAT inside the trip) and `
 (rent, utilities, rows matched to a commitment) inside the window are left out unless tagged; status `excluded` drops a row from the trip.
 
 ## Overview (redesign, 2026-11-23; `api/overview.py`, no migration)
-| GET | /insights/networth | `{currency, fx, assets, liabilities, net, countries: [{code: SA|IN|OTHER, currency, cash, property, cards, loans, assets, liabilities, net, net_base}], losses: {month, year, loan_interest_month, items}}`. A card or loan account tracked by a liability counts once. Losses are purpose `fee` rows (loan interest shown apart). |
+| GET | /insights/networth | `{currency, fx, assets, liabilities, net, countries: [{code: SA|IN|OTHER, currency, cash, property, cards, loans, assets, liabilities, net, net_base}], losses: {month, year, loan_interest_month, items}}`. A card or loan account tracked by a liability counts once. Losses are Month's "lost" (spend_split) for this month and the last 12; `loan_interest_month` is the EMI interest part of it. |
 | GET | /insights/plan | `{currency, fx, months: [this, next]}` each `{month, income, out, surplus, short, lines: [{kind: commitment|emi|card|person|fund, name, amount, base, day, country, account_id, account_name, paid, counted, link}], pay_from: [{account_id, account_name, currency, total, items}], move_to_india: {amount, inr, by, from, to}|null, india: {due, cash}}`. Next month's card bill is the 3-month average. |
 | GET | /insights/movements?month= | `{month, currency, groups: [{key: remit|cards|own|family|to_people|from_people, title, total, items: [{from, to, amount, received, count, txn_ids}]}]}` from → to lines; replaces the removed `/insights/flows` Sankey. |
 | GET | /people/{kind}/{id} | `{person, shared: [{txn, share, settled, splits}], sent, received, shared_costs, totals: {shared, their_part, sent, received}}` |
@@ -267,6 +267,8 @@ A fund with a tenant: rent from a tenant (a contact) fills it, groceries tagged 
 - Settle-up cutoff is by the transaction's **day** in the household timezone (`after_settle`): older movements imported later stay settled; on the settle day itself only rows recorded after it count.
 - /shared `lines` also list those shared-cost lines `{day, what, your_share}`.
 - A split on a transaction in a rent pot, or putting a split transaction into a rent pot: **400** (the pot already splits it).
+
+**Flat-rate loan** (Liability adds `profit_method` reducing|flat): POST/PATCH /liabilities take `profit_method`; a `flat` loan's interest is principal × rate ÷ 12 every month (Murabaha), in its schedule, payoff month and the debt plan. The debt plan and the look-ahead's debt-free month are one simulation (cards first, each card paid at least its minimum).
 
 **Shared loan in someone else's name** (Liability adds `holder_contact_id`, `my_share_pct` 1-100, `shared`):
 - POST/PATCH /liabilities take `holder_contact_id` (a contact) and `my_share_pct`. Enter the whole loan (principal, opening balance, EMI); `principal`, `opening_balance`, `outstanding`, `emi`, `paid_pct`, `payoff_month`, `emi_total` and the look-ahead use **your share**.

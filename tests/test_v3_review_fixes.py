@@ -183,6 +183,32 @@ class ReviewFixesTest(test_v3_plan.PlanTest):
         txns.append(row('rent', '2026-10-25', 42500_00))
         self.assertEqual(engine.everyday_avg(txns, '2026-11', 'SAR', 25), 5000_00)
 
+    def test_one_debt_free_date_and_flat_profit(self):
+        """#5/#6: bank fees and FX/VAT (IGST) are losses but not interest; Net worth's losses are Month's; the look-ahead
+        and the debt plan give one debt-free month, paying cards their minimum; a flat-rate (Murabaha) loan keeps
+        charging principal × rate ÷ 12."""
+        card = self.acct('credit_card', 'SNB', 'SAR', 'SA', -12000_00)
+        day = self.last + '-10'
+        self.on(card, 200_00, 'debit', 'FINANCE CHARGE', day, purpose='fee')
+        igst = self.on(card, 90_00, 'debit', 'IGST', day, purpose='fee')
+        self.ok('PATCH', f'/transactions/{igst}', {'category': 'Bank fees'})
+        debts = {d['id']: d for d in self.ok('GET', '/insights/payoff')['debts']}
+        self.assertEqual(debts[card]['rate_bp'], 2000)  # 200 × 12 ÷ 12,000: the IGST stays out
+        month = self.ok('GET', '/insights/month', query='month=' + self.last)
+        net = self.ok('GET', '/insights/networth')['losses']
+        self.assertEqual(net['year'], month['loss']['total'])  # this month has none, so the year is last month's
+        self.ok('PUT', '/settings', {'extra_to_debt_minor': 2000_00})
+        p = self.ok('GET', '/insights/payoff')
+        self.assertEqual(self.ok('GET', '/insights/lookahead', query='months=3')['debt_free']['month'], p['debt_free']['month'])
+        self.assertIsNotNone(engine.payoff([{'id': 'c', 'kind': 'card', 'balance': 1000_00, 'rate_bp': 3600, 'emi': 0, 'min': 200_00}], 0)['debt_months'])
+        loan = self.ok('POST', '/liabilities', {'kind': 'loan', 'name': 'Al Rajhi', 'currency': 'SAR', 'principal_minor': 120000_00,
+                                                'rate_bp': 600, 'emi_minor': 3000_00, 'profit_method': 'flat'})
+        self.assertEqual((loan['profit_method'], loan['interest_month']), ('flat', M(600_00)))
+        flat = engine.payoff([{'id': 'l', 'kind': 'loan', 'balance': 60000_00, 'rate_bp': 600, 'emi': 3000_00, 'flat': 600_00}], 0)
+        self.assertEqual(flat['timeline'][0]['interest'], 600_00)
+        self.assertEqual(flat['timeline'][5]['interest'], 600_00)  # not falling with the balance
+        self.assertEqual(self.call('POST', '/api/liabilities', {'kind': 'loan', 'name': 'X', 'currency': 'SAR', 'principal_minor': 1,
+                                                                'profit_method': 'compound'})[0], 400)
 
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only: PlanTest's own tests run in their module
     setattr(ReviewFixesTest, _name, None)

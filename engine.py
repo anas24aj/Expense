@@ -231,53 +231,69 @@ def month_view(txns, commitments, funds, loans, settings, month, today, cur, rat
             'interest_this_month': money(interest_per_month(base), cur)}
 
 
+def debts_of(loans, month):
+    """engine.payoff's debts from look-ahead loans (one currency): EMIs as they stand in `month`, cards' stated minimum."""
+    return [{'id': l['id'], 'kind': l['kind'], 'balance': l['balance_now'], 'rate_bp': l['rate_bp'], 'emi': emi_in(l, month),
+             'min': l.get('min_due_minor'), 'flat': l.get('interest_minor') if l.get('profit_method') == 'flat' else None}
+            for l in loans if l['balance_now'] > 0]
+
+
 def debt_free(loans, extra, today, strategy='avalanche'):
-    """Avalanche (highest rate first; or snowball) with `extra` a month on top of the EMIs. {month, months, interest}:
-    month None = never at these payments; months 0 = no debt."""
-    import server
-    live = [l for l in loans if l['balance_now'] > 0]
-    if not live:
+    """The debt-free month Home, the look-ahead and what-if share: engine.payoff (the debt plan's own simulation) with
+    `extra` a month on top of the EMIs and card minimums. {month, months, interest}: month None = never at these
+    payments; months 0 = no debt."""
+    debts = debts_of(loans, today[:7])
+    if not debts:
         return {'month': today[:7], 'months': 0, 'interest': 0}
-    p = server.plan(live, max(0, int(extra)), strategy)
-    return {'month': add_months(today[:7], p['months']) if p['months'] is not None else None, 'months': p['months'], 'interest': p['interest']}
+    p = payoff(debts, max(0, int(extra)), strategy=strategy)
+    return {'month': add_months(today[:7], p['debt_months']) if p['debt_months'] is not None else None, 'months': p['debt_months'], 'interest': p['interest']}
 
 
 CARD_MIN_PCT = 5  # a card's minimum due, % of the balance: the slow way that "interest saved" compares against
 
 
-def payoff(debts, surplus, prepay_loans=False, spend_now=0, cap=600):
-    """Cards first. Loans keep their EMIs; each month `surplus` (free money after EMIs) goes to the cards, highest rate
+def card_min(balance, stated=None):
+    """What a card must be paid this month: its statement's minimum, else CARD_MIN_PCT of the balance (at least 100 units)."""
+    return min(balance, stated or max(balance * CARD_MIN_PCT / 100, 100_00)) if balance > 0 else 0
+
+
+def payoff(debts, surplus, prepay_loans=False, spend_now=0, cap=600, strategy='avalanche'):
+    """Cards first. Loans keep their EMIs and cards their minimum (`min`, the statement's, else card_min); each month `surplus` (free money after EMIs) goes to the cards, highest rate
     first, then (prepay_loans) to the loans, highest rate first; a loan that ends leaves its EMI in the pool.
     spend_now: spent this month on top, out of this month's surplus; what the surplus can't cover goes on the costliest
-    card (a new one at CARD_RATE_BP if there is none). debts: [{id, kind 'card'|'loan', balance, rate_bp, emi}], one
-    currency, minor units. Returns {cards_months, debt_months (None = not within `cap` months), interest, timeline,
+    card (a new one at CARD_RATE_BP if there is none). strategy 'snowball': smallest balance first instead of highest rate.
+    debts: [{id, kind 'card'|'loan', balance, rate_bp, emi, min?, flat?}], one currency, minor units; flat: a flat-rate loan's
+    fixed profit a month (charged in place of balance × rate). Returns {cards_months, debt_months (None = not within `cap` months), interest, timeline,
     cleared {id: month n}}."""
     bal = {d['id']: float(d['balance']) for d in debts if d['balance'] > 0}
     rate = {d['id']: d['rate_bp'] / 120000 for d in debts}
     card = {d['id'] for d in debts if d['kind'] == 'card'}
     emi = {d['id']: 0 if d['id'] in card else d['emi'] for d in debts}
+    flat = {d['id']: d.get('flat') for d in debts}
     if spend_now > surplus:
         top = max((i for i in bal if i in card), key=lambda i: rate[i], default=None)
         if top is None:
             top, bal['spend'], rate['spend'], emi['spend'] = 'spend', 0.0, CARD_RATE_BP / 120000, 0
             card.add('spend')
         bal[top] += spend_now - surplus
-    budget = sum(emi[i] for i in bal)  # what the loans take now; a finished loan's EMI stays in the pool
+    budget = sum(emi[i] for i in bal) + sum(card_min(bal[d['id']], d.get('min')) for d in debts if d['id'] in bal and d['id'] in card)
+    # what the loans and the cards' minimums take now; a finished debt's payment stays in the pool
     timeline, cleared, interest, card_int, n = [], {}, 0.0, 0.0, 0
     cards_n = None if card & set(bal) else 0
     while bal and n < cap:
         n += 1
         charged = 0.0
         for i in bal:
-            charged += bal[i] * rate[i]
-            card_int += bal[i] * rate[i] if i in card else 0
-            bal[i] += bal[i] * rate[i]
+            c = flat[i] if flat.get(i) else bal[i] * rate[i]
+            charged += c
+            card_int += c if i in card else 0
+            bal[i] += c
         left = budget + (max(0, surplus - spend_now) if n == 1 else max(0, surplus))
         for i in bal:  # every running loan gets its EMI
             paid = min(emi[i], bal[i])
             bal[i] -= paid
             left -= paid
-        for i in sorted(bal, key=lambda i: (i not in card, -rate[i], bal[i])):
+        for i in sorted(bal, key=lambda i: (i not in card, bal[i], -rate[i]) if strategy == 'snowball' else (i not in card, -rate[i], bal[i])):
             if i in card or prepay_loans:
                 paid = min(max(left, 0), bal[i])
                 bal[i] -= paid
@@ -318,7 +334,8 @@ def to_cur(loans, cur, rate):
     return [{**l, 'balance_now': round(conv(l['balance_now'], l['currency'], cur, rate)),
              'emi_minor': round(conv(l['emi_minor'], l['currency'], cur, rate)),
              'pre_emi_minor': round(conv(l.get('pre_emi_minor') or 0, l['currency'], cur, rate)), 'currency': cur,
-             **({'interest_minor': round(conv(l['interest_minor'], l['currency'], cur, rate))} if l.get('interest_minor') is not None else {})} for l in loans]
+             **({'interest_minor': round(conv(l['interest_minor'], l['currency'], cur, rate))} if l.get('interest_minor') is not None else {}),
+             **({'min_due_minor': round(conv(l['min_due_minor'], l['currency'], cur, rate))} if l.get('min_due_minor') else {})} for l in loans]
 
 
 def emi_in(l, month):
@@ -335,10 +352,11 @@ def emi(principal, rate_bp, months):
     return principal / months if not r else principal * r * (1 + r) ** months / ((1 + r) ** months - 1)
 
 
-def loan_walk(opening, rate_bp, payments, tranches=()):
+def loan_walk(opening, rate_bp, payments, tranches=(), flat_on=0):
     """Walk a loan in day order. Each tranche (day, minor) adds to the balance on its day (before a payment that day);
     each payment {id, day, amount} pays the month's interest (balance × rate / 12) first and the rest is principal.
     So on a construction loan, a pre-EMI payment (interest on what is disbursed so far) leaves the balance as it is.
+    flat_on: a flat-rate loan (Murabaha) on this principal: each payment's profit is principal × rate / 12, whatever is left.
     → (balance, {payment id: interest})."""
     bal, rate, interest = opening, rate_bp / 120000, {}
     events = sorted([(d, 0, a, None) for d, a in tranches] + [(p['day'], 1, p['amount'], p['id']) for p in payments], key=lambda e: e[:2])
@@ -346,7 +364,7 @@ def loan_walk(opening, rate_bp, payments, tranches=()):
         if kind == 0:
             bal += amt
             continue
-        i = min(amt, round(max(bal, 0) * rate))
+        i = min(amt, round((flat_on if flat_on else max(bal, 0)) * rate) if bal > 0 else 0)
         interest[pid] = i
         bal -= amt - i
     return bal, interest
@@ -463,10 +481,7 @@ def lookahead(txns, commitments, funds, loans, settings, today, cur, rate, month
     everyday = everyday_avg(txns, first, cur, rate)
     funded = {f['commitment_id'] for f in funds if f.get('commitment_id')}
     loans_cur = to_cur(loans, cur, rate)
-    as_is = {}
-    if loans_cur:
-        import server
-        as_is = server.plan([l for l in loans_cur if l['balance_now'] > 0], 0)['payoff']
+    as_is = payoff(debts_of(loans_cur, first), 0)['cleared']  # the month each loan ends at its EMIs
     sets = [fund_projection(f, first, months) for f in funds]
     out = []
     for k in range(months):
@@ -476,6 +491,8 @@ def lookahead(txns, commitments, funds, loans, settings, today, cur, rate, month
         committed = sum(conv(your_share(c), c['currency'], cur, rate) * len(dues(c, m, m))
                         for c in commitments if c['id'] not in funded and not _emi_commitment(c, loans))
         committed += sum(emi_in(l, m) for l in loans_cur if l['kind'] == 'loan' and l['balance_now'] > 0 and (as_is.get(l['id']) or 10 ** 6) > k)
+        # shortcut: today's card minimums every month; follow the simulation's balances if a card clears inside the window
+        committed += sum(card_min(l['balance_now'], l.get('min_due_minor')) for l in loans_cur if l['kind'] == 'card')
         put = sum(conv(s[k], f['currency'], cur, rate) for s, f in zip(sets, funds))
         free = income - committed - put - everyday
         warnings = [f'{c["name"]} due: {fmt(your_share(c), c["currency"])} (from its fund)'
