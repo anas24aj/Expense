@@ -12,7 +12,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from api.db import DB, Scoped, new_id, now
 
@@ -136,7 +136,7 @@ def errors(req):
 
 
 def _static(path):
-    f = (DIST / path.lstrip('/')).resolve()
+    f = (DIST / unquote(path).lstrip('/')).resolve()  # Vercel passes PATH_INFO still %-encoded ("Ledger%20SMS.shortcut")
     if DIST.exists() and f.is_file() and DIST.resolve() in f.parents:
         return f
     return DIST / 'index.html' if not path.startswith(('/api/', '/mcp')) else None

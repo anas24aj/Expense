@@ -34,6 +34,20 @@ class HardeningTest(Base):
         self.assertEqual(calls, ['h-a', 'h-b', 'h-a'])  # a write drops it
         self.assertTrue(all(router._routes[i][1].groups <= router._routes[i + 1][1].groups for i in range(len(router._routes) - 1)))
 
+    def test_static_path_is_decoded_but_stays_in_dist(self):
+        with tempfile.TemporaryDirectory() as d:
+            dist, old = Path(d) / 'dist', router.DIST
+            dist.mkdir()
+            (dist / 'index.html').write_text('app')
+            (dist / 'Ledger SMS.shortcut').write_text('plist')
+            (Path(d) / 'secret').write_text('no')
+            router.DIST = dist
+            try:
+                self.assertEqual(router._static('/Ledger%20SMS.shortcut').name, 'Ledger SMS.shortcut')
+                self.assertEqual(router._static('/..%2fsecret').name, 'index.html')
+            finally:
+                router.DIST = old
+
     def test_reimport_after_deleting_statement(self):
         c = signup('re@x.com')
         acc = c.ok('POST', '/api/accounts', {'kind': 'bank', 'name': 'SNB', 'currency': 'SAR'})
