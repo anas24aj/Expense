@@ -345,6 +345,50 @@ def balances(hh):
     return out
 
 
+def remind_key(kind, pid, cur):
+    return f'remind.{kind}.{pid}.{cur}'
+
+
+@per_request
+def lending(hh):
+    """{(kind, id): {currency: {...}}}: each lend (and borrow) since the last settle-up with that person, matched to what came
+    back: a repayment or deposit link first, then oldest first (FIFO). Gifts and paid services are spend, never owed.
+    open is signed like balances(): + they owe the household. Only lend/repaid/borrow/repay rows (People's balance adds splits etc.)."""
+    tz = _tz(hh)
+    cut = {r['key']: r['value'] for r in hh.run("SELECT key, value FROM settings WHERE household_id = :hid AND (key LIKE 'settled.%' OR key LIKE 'remind.%')")}
+    pairs = {frozenset((l['from_txn'], l['to_txn'])) for l in hh.run("SELECT from_txn, to_txn FROM txn_links WHERE household_id = :hid AND kind IN ('repayment', 'deposit')")}
+    groups = defaultdict(list)
+    for r in hh.run("SELECT t.id, t.day, t.created_at, t.amount_minor, t.currency, t.merchant, t.merchant_raw, m.purpose, m.person_member_id, m.person_contact_id "
+                    "FROM txn_meta m JOIN transactions t ON t.id = m.txn_id WHERE m.household_id = :hid AND t.household_id = :hid AND t.deleted_at IS NULL "
+                    "AND m.purpose IN ('lend', 'repaid', 'borrow', 'repay') ORDER BY t.day, t.created_at, t.id"):
+        key = ('member', r['person_member_id']) if r['person_member_id'] else ('contact', r['person_contact_id']) if r['person_contact_id'] else None
+        if key and after_settle(cut.get(settle_key(*key, r['currency'])), r['day'], r['created_at'], tz):
+            groups[(key, r['currency'])].append(r)
+    out = defaultdict(dict)
+    for (key, cur), rows in groups.items():
+        def match(out_p, back_p):
+            loans = [{'txn_id': r['id'], 'day': r['day'], 'what': r['merchant'] or r['merchant_raw'], 'left': r['amount_minor'], 'amount': r['amount_minor'],
+                      'repayments': []} for r in rows if r['purpose'] == out_p]
+            backs = [{'id': r['id'], 'day': r['day'], 'left': r['amount_minor']} for r in rows if r['purpose'] == back_p]
+            for linked in (True, False):
+                for b in backs:
+                    for l in loans:
+                        if b['left'] and l['left'] and (not linked or frozenset((l['txn_id'], b['id'])) in pairs):
+                            n = min(b['left'], l['left'])
+                            b['left'] -= n
+                            l['left'] -= n
+                            l['repayments'].append({'txn_id': b['id'], 'day': b['day'], 'amount': valid.money(n, cur)})
+            items = [{'txn_id': l['txn_id'], 'day': l['day'], 'what': l['what'], 'amount': valid.money(l['amount'], cur),
+                      'returned': valid.money(l['amount'] - l['left'], cur), 'open': valid.money(l['left'], cur),
+                      'repayments': sorted(l['repayments'], key=lambda x: x['day'])} for l in loans]
+            return items, sum(l['left'] for l in loans) - sum(b['left'] for b in backs)  # backs left over: paid back more than recorded
+        lent, owed_to_me = match('lend', 'repaid')
+        borrowed, owed_by_me = match('borrow', 'repay')
+        out[key][cur] = {'currency': cur, 'open': valid.money(owed_to_me - owed_by_me, cur), 'remind_on': cut.get(remind_key(*key, cur)),
+                         'lent': lent, 'borrowed': borrowed}
+    return out
+
+
 def _pots(hh):
     from api import insights, plan
     h = hh.db.one('SELECT timezone FROM households WHERE id = :id', id=hh.hid) or {}
@@ -395,6 +439,29 @@ def people(hh, db):
 @route('GET', '/api/people')
 def get_people(req):
     return {'items': people(req.hh, req.db)}
+
+
+def _person(req):
+    mid, cid = person_of(req, {'kind': req.params['kind'], 'id': req.params['id']})
+    return ('member', mid) if mid else ('contact', cid)
+
+
+@route('GET', '/api/people/{kind}/{id}/lending')
+def get_lending(req):
+    return {'items': sorted(lending(req.hh).get(_person(req), {}).values(), key=lambda x: x['currency'])}
+
+
+@route('PUT', '/api/people/{kind}/{id}/remind')
+def set_remind(req):
+    """A date to expect the open balance back (or to pay it): the look-ahead counts it in that month. on: null clears it."""
+    key, b = _person(req), req.json
+    k = remind_key(*key, valid.currency(b.get('currency')))
+    if b.get('on'):
+        req.hh.run('INSERT INTO settings (household_id, key, value) VALUES (:hid, :k, :v) ON CONFLICT (household_id, key) DO UPDATE SET value = :v',
+                   k=k, v=valid.day(b['on'], 'on'))
+    else:
+        req.hh.run('DELETE FROM settings WHERE household_id = :hid AND key = :k', k=k)
+    return get_lending(req)
 
 
 # ---------- phones ----------

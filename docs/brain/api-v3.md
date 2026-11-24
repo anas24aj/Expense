@@ -81,7 +81,7 @@ Pipeline per message: parse.py → account match (last4/sender) or auto-create a
 
 ## Insights (`api/insights.py`, math in engine.py)
 | GET | /insights/month?month= | `{month, currency, income, spent, committed_due, committed_paid, set_aside, free, by_category: [{category, amount: Money}], by_purpose, owed_by_you: {loans, cards, bnpl, people, total}, owed_to_you: {people, claims, total}, interest_month, fx: {SAR_INR, at}}` (all Money in base currency) |
-| GET | /insights/lookahead?months=12 | `{months: [{month, income, commitments, funds, everyday, free, warnings}], debt_free: {month|null, months|null}, interest_per_month: Money}` |
+| GET | /insights/lookahead?months=12 | `{months: [{month, income, commitments, funds, everyday, people: Money, free, warnings}], debt_free: {month|null, months|null}, interest_per_month: Money, people_open: [{person: {kind, id, name}, open: Money, remind_on}]}`. `people`: open lending balances with a reminder in that month (overdue ones in this month), + coming back / − to pay, already in `free`. Undated balances are only listed in `people_open`. |
 | GET | /insights/whatif?amount_minor=&currency=&pay=cash|card|emi&months= | `{verdict: ok|tight|no, why, month_free_after, debt_free_before, debt_free_after, delay_months, extra_interest}` |
 | GET | /insights/advice | `{emergency: {months_covered, target: Money}, steps: [{title, why, amount: Money|null}]}` |
 | GET | /insights/home | one call for the Home screen: `{month (as above), next_dues: [Commitment ×5], lookahead (6 months), review_count, alerts: [{level, text, link}]}` |
@@ -109,6 +109,8 @@ Trip totals also carry `fees` (bank/FX fees and their VAT inside the trip) and `
 | GET | /insights/plan | `{currency, fx, months: [this, next]}` each `{month, income, out, surplus, short, lines: [{kind: commitment|emi|card|person|fund, name, amount, base, day, country, account_id, account_name, paid, counted, link}], pay_from: [{account_id, account_name, currency, total, items}], move_to_india: {amount, inr, by, from, to}|null, india: {due, cash}}`. Next month's card bill is the 3-month average. |
 | GET | /insights/movements?month= | `{month, currency, groups: [{key: remit|cards|own|family|to_people|from_people, title, total, items: [{from, to, amount, received, count, txn_ids}]}]}` from → to lines; replaces the removed `/insights/flows` Sankey. |
 | GET | /people/{kind}/{id} | `{person, shared: [{txn, share, settled, splits}], sent, received, shared_costs, totals: {shared, their_part, sent, received}}` |
+| GET | /people/{kind}/{id}/lending | `{items: [{currency, open: Money (+ they owe you, − you owe them), remind_on, lent: [Loan], borrowed: [Loan]}]}`, Loan = `{txn_id, day, what, amount, returned, open, repayments: [{txn_id, day, amount}]}`. Only `lend`/`repaid`/`borrow`/`repay` rows since the last settle-up with that person (splits and pots stay in /people's owes_you). What came back goes first to a lend it is linked to (`repayment` or `deposit` link), then to the oldest open one. A repayment over what was lent lowers `open` but sits on no loan. |
+| PUT | /people/{kind}/{id}/remind | `{currency, on: YYYY-MM-DD|null}` when to expect that balance back (or pay it); stored as settings `remind.{kind}.{id}.{cur}`; null clears. Returns the lending view. |
 | GET | /review/merchants | `{items: [{merchant, count, direction, totals, last_day, category, account_name, txn_ids}], count}` the to-review rows grouped by shop |
 | POST | /review/merchant | `{merchant, category?, purpose?, person?}` → `{merchant, updated, left}`; sorts every to-review row of that shop and saves a merchant rule so new ones follow |
 ## Implementation notes (core: auth, households, ledger, ingest)
@@ -289,3 +291,10 @@ A fund with a tenant: rent from a tenant (a contact) fills it, groceries tagged 
 - `kind: home` (a rented home): `verdict`, `valuation`, `funding` are null; adds `rent: [Commitment]` (commitments with its `asset_id`), `pot` (its rent pot from `details.fund_id`: pot fields + `fund_id`, `name`) and `auto_tag`. Pot spending shows as `groceries` costs (`from_pot`), split by the pot not by the sharers.
 - `details.auto_tag: {currency?, country?, categories: {category: cost_type | {cost_type, from?}}, from?}` (a category's own `from` overrides the rule's): debits of plain spending in those categories, currency and account country (not in a pot, not tagged by hand) are the home's costs, applied at read time (`plan.asset_cost_rows`). A new home starts with SAR / SA / Rent & EMI → rent, Bills & Utilities → utilities, Telecom & Internet → internet, Groceries → groceries; edit or clear it with PATCH details.
 - `details.photo`: an uploaded `data:image/jpeg|png|webp;base64,…` under 90 KB (people photos go to PATCH /members|/contacts `photo`).
+
+### Lending tracker: marking a row (no new endpoint)
+PATCH /transactions/{id} with a person:
+- lent → `{purpose: 'lend', person}`; returned → `{purpose: 'repaid', person}`, optionally POST /transactions/{id}/link `{to_txn_id: <the lend>, kind: 'repayment'}` to pay off that lend first.
+- borrowed → `borrow`; paid back → `repay`.
+- gift → `{purpose: 'spend', category: 'Gifts', person}`; paid for a service → `{purpose: 'spend', person}`. Spending, never owed.
+Limits: a repayment in another currency is not matched to a lend; debt_free / extra_to_debt ignore people balances.

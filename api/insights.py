@@ -433,6 +433,7 @@ def lookahead(ctx, n=12, dues=False):
     commits = [c for c in ctx['commits'] if not (c['liability_id'] and any(l['id'] == c['liability_id'] for l in ctx['loans']))]
     out = engine.lookahead(ctx['txns'], commits, ctx['funds'], ctx['loans'], ctx['eng_settings'], ctx['today'], ctx['cur'], ctx['r'], n)
     out['interest_per_month'] = M(interest_total(ctx), ctx['cur'])
+    _people_in(ctx, out)
     if dues:
         from api import overview
         for x, pm in zip(out['months'], overview.plan_months(ctx, n)):
@@ -441,6 +442,24 @@ def lookahead(ctx, n=12, dues=False):
             if pm['short']:
                 x['warnings'].append(f"Short by {engine.fmt(pm['short']['minor'], ctx['cur'])}: dues are more than the salary")
     return out
+
+
+def _people_in(ctx, out):
+    """Open lending balances: each with a reminder date lands in that month (or this one, when overdue) as money in (+)
+    or out (-) and moves its free money; the rest are listed in people_open, with no month to count them in."""
+    from api import households
+    names = {(k, r['id']): r['name'] for k, q in (('member', 'SELECT id, display_name AS name FROM members WHERE household_id = :hid'),
+                                                    ('contact', 'SELECT id, name FROM contacts WHERE household_id = :hid')) for r in ctx['hh'].run(q)}
+    by_month, out['people_open'] = defaultdict(int), []
+    for key, curs in households.lending(ctx['hh']).items():
+        for x in curs.values():
+            if x['open']['minor']:
+                out['people_open'].append({'person': {'kind': key[0], 'id': key[1], 'name': names.get(key, '')}, 'open': x['open'], 'remind_on': x['remind_on']})
+                if x['remind_on']:
+                    by_month[max(x['remind_on'][:7], ctx['today'][:7])] += round(to_cur(x['open']['minor'], x['open']['currency'], ctx))
+    for m in out['months']:
+        m['people'] = M(by_month[m['month']], ctx['cur'])
+        m['free'] = M(m['free']['minor'] + by_month[m['month']], ctx['cur'])
 
 
 def whatif(ctx, q):
