@@ -123,18 +123,34 @@ class AuthTest(Base):
         self.assertEqual(b.call('GET', '/api/auth/me')[0], 401)
 
     def test_forgot_and_reset(self):
+        """No mail: nobody sees a reset link. The owner makes a one-time code for a member whose account is in this
+        household only; the member types it on their own screen."""
         owner = signup('reset@x.com')
         self.assertEqual(Client().ok('POST', '/api/auth/forgot', {'email': 'nobody@x.com'}), {'ok': True})
         Client().ok('POST', '/api/auth/forgot', {'email': 'reset@x.com'})
-        resets = owner.ok('GET', '/api/households/current')['resets']  # no mail configured: the owner sees the link
-        token = resets[0]['link'].split('t=')[1]
+        h = owner.ok('GET', '/api/households/current')
+        self.assertNotIn('resets', h)
+        self.assertFalse(h['mail'])
+        inv = owner.ok('POST', '/api/members', {'display_name': 'Sis', 'relation': 'sibling', 'role': 'admin', 'email': 'sis@x.com'})
+        sis = Client('10.0.0.2')
+        sis.ok('POST', '/api/auth/signup', {'email': 'sis@x.com', 'password': 'correct horse', 'name': 'Sis',
+                                            'invite': inv['invite']['link'].split('t=')[1]})
+        me = owner.ok('GET', '/api/households/current')['members']
+        own, mem = next(m['id'] for m in me if m['role'] == 'owner'), next(m['id'] for m in me if m['display_name'] == 'Sis')
+        self.assertEqual(sis.call('POST', f'/api/members/{own}/reset-code')[0], 403)  # an admin is not the owner
+        self.assertEqual(owner.call('POST', f'/api/members/{own}/reset-code')[0], 400)
+        code = owner.ok('POST', f'/api/members/{mem}/reset-code')['code']
+        self.assertRegex(code, r'^[A-Z2-9]{4}-[A-Z2-9]{4}-[A-Z2-9]{4}$')
         c = Client()
         self.assertEqual(c.call('POST', '/api/auth/reset', {'token': 'x' * 40, 'password': 'brand new pw'})[0], 400)
-        c.ok('POST', '/api/auth/reset', {'token': token, 'password': 'brand new pw'})
-        c.ok('GET', '/api/auth/me')
-        self.assertEqual(owner.call('GET', '/api/auth/me')[0], 401)  # the old session ended with the old password
-        self.assertEqual(Client().call('POST', '/api/auth/reset', {'token': token, 'password': 'again again'})[0], 400)  # single use
-        Client().ok('POST', '/api/auth/login', {'login': 'reset@x.com', 'password': 'brand new pw'})
+        c.ok('POST', '/api/auth/reset', {'token': ' ' + code.lower().replace('-', ' '), 'password': 'brand new pw'})
+        self.assertEqual(c.ok('GET', '/api/auth/me')['user']['email'], 'sis@x.com')
+        self.assertEqual(sis.call('GET', '/api/auth/me')[0], 401)  # the old session ended with the old password
+        self.assertEqual(Client().call('POST', '/api/auth/reset', {'token': code, 'password': 'again again'})[0], 400)  # single use
+        Client().ok('POST', '/api/auth/login', {'login': 'sis@x.com', 'password': 'brand new pw'})
+        # in a second household too: the owner can't reach it, so no code
+        c.ok('POST', '/api/households', {'name': 'Sis home'})
+        self.assertEqual(owner.call('POST', f'/api/members/{mem}/reset-code')[0], 403)
 
     def test_mcp_key(self):
         c = signup('mcp@x.com')

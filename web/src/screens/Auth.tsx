@@ -94,7 +94,7 @@ export function ForgotPage() {
   const { busy, error, submit } = useSubmit(async () => { await api('/auth/forgot', { method: 'POST', body: { email } }); setSent(true); });
   if (sent) return (
     <AuthCard title="Check your email" lede={<>If <b>{email}</b> has an account, a reset link is on its way. It works for 30 minutes.</>} foot={<Link to="/signin">Back to sign in</Link>}>
-      <p className="caption" style={{ textAlign: 'center' }}>No email? Ask the household owner — they can see your link in Household.</p>
+      <p className="caption" style={{ textAlign: 'center' }}>No email? Ask the household owner for a reset code, then <Link to="/reset">enter the code</Link>.</p>
     </AuthCard>
   );
   return (
@@ -103,6 +103,7 @@ export function ForgotPage() {
         <Field label="Email"><input className="input" type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} required autoFocus /></Field>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="btn block" disabled={busy}>Send link</button>
+        <Link to="/reset" className="link-btn" style={{ textAlign: 'center', display: 'block', lineHeight: '44px' }}>I have a code from the owner</Link>
       </form>
     </AuthCard>
   );
@@ -110,16 +111,17 @@ export function ForgotPage() {
 
 export function ResetPage() {
   const [p] = useSearchParams();
-  const token = p.get('token') || '';
+  const link = p.get('t') || p.get('token') || '';
+  const [code, setCode] = useState('');
   const [password, setPassword] = useState('');
   const nav = useNavigate();
   const qc = useQueryClient();
-  const { busy, error, submit } = useSubmit(async () => { await api('/auth/reset', { method: 'POST', body: { token, password } }); qc.clear(); nav('/', { replace: true }); });
-  if (!token) return <AuthCard title="Link incomplete" lede="Open the link from your email again, or ask for a new one." foot={<Link to="/forgot">Get a new link</Link>}><span /></AuthCard>;
+  const { busy, error, submit } = useSubmit(async () => { await api('/auth/reset', { method: 'POST', body: { token: link || code, password } }); qc.clear(); nav('/', { replace: true }); });
   return (
-    <AuthCard title="Set a new password" lede="You’ll be signed in right after.">
+    <AuthCard title="Set a new password" lede={link ? 'You’ll be signed in right after.' : 'Type the code the household owner gave you.'} foot={<Link to="/signin">Back to sign in</Link>}>
       <form className="stack" onSubmit={submit}>
-        <Field label="New password"><input className="input" type="password" autoComplete="new-password" minLength={8} value={password} onChange={e => setPassword(e.target.value)} required autoFocus /></Field>
+        {!link && <Field label="Reset code"><input className="input" autoComplete="one-time-code" autoCapitalize="characters" placeholder="ABCD-EFGH-JKMN" value={code} onChange={e => setCode(e.target.value)} required autoFocus /></Field>}
+        <Field label="New password"><input className="input" type="password" autoComplete="new-password" minLength={8} value={password} onChange={e => setPassword(e.target.value)} required autoFocus={!!link} /></Field>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="btn block" disabled={busy}>Save and sign in</button>
       </form>

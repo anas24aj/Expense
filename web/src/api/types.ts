@@ -9,7 +9,7 @@ export interface Member { id: string; display_name: string; relation: string; ro
 export interface Contact { id: string; name: string; email: string | null; phone: string | null; on_app: boolean; photo?: string | null }
 export interface Invite { id: string; email: string; role?: string; link?: string; expires_at?: string }
 export interface Me { user: User; household: Household; member: Member; households: { id: string; name: string; role: string }[] }
-export interface HouseholdFull { household: Household; members: Member[]; contacts: Contact[]; invites: Invite[]; resets?: { member_id: string; name: string; email: string; expires_at: string; link: string }[] }
+export interface HouseholdFull { household: Household; members: Member[]; contacts: Contact[]; invites: Invite[]; mail?: boolean }
 
 export interface Person {
   kind: 'member' | 'contact'; id: string; name: string; relation: string | null; role: string | null; on_app: boolean;

@@ -3,7 +3,7 @@
 Session cookie `session` = '<user id>.<expiry>.<hmac>'. The HMAC signs the tail of the user's password hash, so a
 password change or reset ends every other session. The signing key is made on first use and kept in app_secrets.
 Tokens that a link carries (reset, invite, MCP) are '<row id>.<hmac of the id>': only their sha256 is stored, yet the
-server can show the link again (to the owner when no mail is set up) without keeping the token itself."""
+server can rebuild a link (invite, MCP) without keeping the token itself. Reset links go only to the mailbox."""
 import hashlib
 import hmac
 import os
@@ -311,7 +311,7 @@ def forgot(req):
     db.run('INSERT INTO login_failures (ip, at) VALUES (:ip, :at)', ip=ip, at=t)
     email = req.json.get('email')
     user = isinstance(email, str) and req.db.one('SELECT * FROM users WHERE email = :e', e=email.strip().lower()[:254])
-    if user:
+    if user and emailer.configured():  # no mail: the owner makes a reset code instead (households.member_reset_code)
         rid = new_id()
         token = link_token(req.db, 'reset', rid)
         req.db.run('INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES (:id, :u, :h, :e)', id=rid, u=user['id'], h=sha(token),
@@ -322,14 +322,19 @@ def forgot(req):
     return {'ok': True}  # the same answer either way: it never tells whether an email has an account
 
 
-def pending_resets(db, household_id):
-    """Open reset links of a household's members, for its owner when no mail is set up (households.py)."""
-    rows = db.run('SELECT r.id, r.expires_at, m.id AS member_id, m.display_name, u.email FROM password_resets r '
-                  'JOIN members m ON m.user_id = r.user_id JOIN users u ON u.id = r.user_id '
-                  'WHERE m.household_id = :h AND m.removed_at IS NULL AND r.used_at IS NULL AND r.expires_at > :t ORDER BY r.expires_at DESC',
-                  h=household_id, t=now())
-    return [{'member_id': r['member_id'], 'name': r['display_name'], 'email': r['email'], 'expires_at': r['expires_at'],
-             'link': f"/reset?t={link_token(db, 'reset', r['id'])}"} for r in rows]
+CODE_CHARS = 'ABCDEFGHJKMNPQRSTUVWXYZ23456789'  # no 0/O, 1/I/L: read out over the phone
+
+
+def _code_key(code):
+    return re.sub(r'[^A-Z0-9]', '', code.upper())
+
+
+def reset_code(db, user_id):
+    """A one-time code (shown once, RESET_MINUTES) the member types on their own sign-in screen. Stored as sha only."""
+    code = ''.join(secrets.choice(CODE_CHARS) for _ in range(12))
+    db.run('INSERT INTO password_resets (id, user_id, token_hash, expires_at) VALUES (:id, :u, :h, :e)', id=new_id(), u=user_id, h=sha(code),
+           e=(datetime.now(timezone.utc) + timedelta(minutes=RESET_MINUTES)).isoformat(timespec='seconds'))
+    return '-'.join(code[i:i + 4] for i in range(0, 12, 4))
 
 
 @route('POST', '/api/auth/reset', auth='public')
@@ -337,9 +342,10 @@ def reset(req):
     b, db = req.json, req.db
     token = b.get('token') if isinstance(b.get('token'), str) else ''
     password = _password(b.get('password'))
+    token = token if '.' in token else _code_key(token)  # a link token, or a code from the owner typed by hand
     r = token and len(token) < 100 and db.one('SELECT * FROM password_resets WHERE token_hash = :h', h=sha(token))
     if not r or r['used_at'] or r['expires_at'] <= now():
-        raise ApiError(400, 'this reset link has expired or was already used: ask for a new one')
+        raise ApiError(400, 'this reset link or code has expired or was already used: ask for a new one')
     with db.tx():
         db.run('UPDATE password_resets SET used_at = :t WHERE user_id = :u AND used_at IS NULL', t=now(), u=r['user_id'])
         db.run('UPDATE users SET pw_hash = :h WHERE id = :id', h=hash_password(password), id=r['user_id'])

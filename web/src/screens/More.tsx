@@ -931,15 +931,22 @@ export function HouseholdPage({ me }: { me: Me }) {
   const [inviting, setInviting] = useState(false);
   const del = useWrite<{ id: string }>('DELETE', b => `/invites/${b.id}`);
   const switchTo = useWrite<{ household_id: string }>('POST', '/households/switch');
+  const resetCode = useWrite<{ id: string }, { code: string; expires_minutes: number }>('POST', b => `/members/${b.id}/reset-code`);
   const toast = useToast();
   const admin = me.member.role === 'owner' || me.member.role === 'admin';
+  const giveCode = async (id: string, name: string) => {
+    if (!confirm(`Make a one-time password reset code for ${name}? Read it to them; they type it under “Forgot password”.`)) return;
+    try { const r = await resetCode.mutateAsync({ id }); alert(`Reset code for ${name}: ${r.code}\n\nIt works once, for ${r.expires_minutes} minutes, on their own phone at Sign in → Forgot password → “I have a code”. It won't be shown again.`); }
+    catch (e) { toast((e as Error).message); }
+  };
   return (
     <Page title="Household" back="/more" trail={admin && <button className="icon-btn" onClick={() => setInviting(true)} aria-label="Add member"><Icon name="plus" /></button>}>
       {q.isLoading ? <PageSkeleton /> : q.error ? <ErrorCard error={q.error} retry={q.refetch} /> : (
         <>
           <Section title={q.data!.household.name}>
             <List>{q.data!.members.map(m => (
-              <ListRow key={m.id} icon={<Avatar name={m.display_name} photo={m.photo} />} title={m.display_name} sub={`${m.relation}${m.email ? ' · ' + m.email : ''}`} end={<span className="badge">{m.role}</span>} endSub={m.user_id ? 'on app' : 'no login'} />
+              <ListRow key={m.id} icon={<Avatar name={m.display_name} photo={m.photo} />} title={m.display_name} sub={`${m.relation}${m.email ? ' · ' + m.email : ''}`} end={<span className="badge">{m.role}</span>} endSub={m.user_id ? 'on app' : 'no login'}
+                onClick={me.member.role === 'owner' && !q.data!.mail && m.user_id && m.role !== 'owner' ? () => giveCode(m.id, m.display_name) : undefined} />
             ))}</List>
           </Section>
           {q.data!.invites.length > 0 && (
@@ -952,12 +959,7 @@ export function HouseholdPage({ me }: { me: Me }) {
               ))}</List>
             </Section>
           )}
-          {!!q.data!.resets?.length && (
-            <Section title="Password reset links">
-              <p className="caption" style={{ marginLeft: 4 }}>Email isn’t set up, so send these yourself.</p>
-              <List>{q.data!.resets.map(r => <ListRow key={r.link} icon={<Tile icon="key" color="#8e8e93" />} title={r.name} sub={r.email} end={<button className="link-btn" onClick={() => copy(r.link, toast, 'Reset link copied')}>Copy</button>} />)}</List>
-            </Section>
-          )}
+          {me.member.role === 'owner' && !q.data!.mail && <p className="caption" style={{ marginLeft: 4 }}>Email isn’t set up. If someone forgets their password, tap their name for a one-time reset code.</p>}
           {me.households.length > 1 && (
             <Section title="Your households">
               <List>{me.households.map(h => (

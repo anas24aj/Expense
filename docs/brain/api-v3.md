@@ -116,8 +116,11 @@ Additions and decisions beyond the tables above; the UI may rely on them.
 - **Auth**: `POST /auth/login` also accepts `invite` (an existing user joins that household). Wrong `current` on
   `POST /auth/password` → 403 (not 401, so the UI doesn't think it was signed out). Passwords 8–200 chars.
   Signup with `invite` does not require the invite's email to match.
-- **Reset/invite/MCP links** carry `<row id>.<hmac>`; only sha256 is stored. Without RESEND_API_KEY+MAIL_FROM,
-  `GET /households/current` adds `resets: [{member_id, name, email, expires_at, link}]` for owners/admins. `invites`
+- **Reset/invite/MCP links** carry `<row id>.<hmac>`; only sha256 is stored. Reset links are never shown to anyone but
+  the mailbox (owners used to see them, which let an owner take over a member's account). Without mail,
+  `POST /members/{id}/reset-code` (owner only, member's account in no other household) → 201 `{code, expires_minutes}`:
+  a one-time 12-character code shown once; the member types it at `/reset` (`POST /auth/reset {token: code, password}`,
+  dashes and case ignored). `GET /households/current` has `mail: bool`. `invites`
   (with `link`) are listed to owners/admins only (empty list for others).
 - **Members**: `POST /members` with `email` returns Member + `invite` (Invite with `link`); `PATCH /members/{id}` with
   `email` invites a login-less member. Owner can't be removed or re-roled; removing a member revokes their phones.

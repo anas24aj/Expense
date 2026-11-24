@@ -89,8 +89,7 @@ def current(req):
            'contacts': [contact_view(db, c) for c in req.hh.run('SELECT * FROM contacts WHERE household_id = :hid AND removed_at IS NULL ORDER BY name')],
            'invites': [invite_view(req, i) for i in req.hh.run('SELECT * FROM invites WHERE household_id = :hid AND accepted_at IS NULL AND expires_at > :t ORDER BY expires_at', t=now())]
            if admin else []}
-    if admin and not emailer.configured():
-        out['resets'] = auth.pending_resets(db, req.hh.hid)  # no mail: the owner passes the link on
+    out['mail'] = emailer.configured()
     return out
 
 
@@ -189,6 +188,20 @@ def remove_member(req):
     req.hh.run('UPDATE devices SET revoked_at = :t WHERE household_id = :hid AND member_id = :m AND revoked_at IS NULL', t=now(), m=m['id'])
     req.hh.run('DELETE FROM mcp_keys WHERE household_id = :hid AND user_id = :u', u=m['user_id'] or '')
     return {'id': m['id'], 'deleted': True}
+
+
+@route('POST', '/api/members/{id}/reset-code', auth='admin')
+def member_reset_code(req):
+    """No mail set up: the owner gets a one-time code to read to a member who forgot their password. Only for an account
+    that lives in this household alone, so an owner can't reach another household's data through it."""
+    m = _member(req, req.params['id'])
+    if req.member['role'] != 'owner':
+        raise ApiError(403, 'only the owner can make a reset code')
+    if not m['user_id'] or m['role'] == 'owner':
+        raise ApiError(400, 'this member has no login to reset')
+    if len(auth.memberships(req.db, m['user_id'])) > 1:
+        raise ApiError(403, 'this person also belongs to another household: they reset by email, or ask an admin of the app')
+    return 201, {'code': auth.reset_code(req.db, m['user_id']), 'expires_minutes': auth.RESET_MINUTES}
 
 
 def _open_invite(req):
