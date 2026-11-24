@@ -10,6 +10,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -385,7 +386,14 @@ class IngestTest(Base):
         self.assertEqual((post['WFHTTPMethod'], post['WFHTTPBodyType']), ('POST', 'JSON'))
         keys = [i['WFKey']['Value']['string'] for i in post['WFJSONValues']['Value']['WFDictionaryFieldValueItems']]
         self.assertEqual(keys, ['sender', 'body', 'received_at'])
-        self.assertEqual(d['WFWorkflowImportQuestions'][0]['ActionIndex'], 0)  # the key comes at install, never in the file
+        self.assertEqual(d['WFWorkflowImportQuestions'], [])  # one file for every phone: the key arrives via connect_url
+        ids = [a['WFWorkflowActionIdentifier'].rsplit('.', 1)[-1] for a in d['WFWorkflowActions']]
+        self.assertEqual(ids[:5], ['conditional', 'save', 'alert', 'exit', 'conditional'])  # setup in → saved, stop
+        self.assertEqual(d['WFWorkflowActions'][0]['WFWorkflowActionParameters']['WFConditionalActionString'], '"key":')
+        link = urlparse(self.c.ok('POST', '/api/devices', {'name': 'iPhone', 'platform': 'iphone'})['connect_url'])
+        q = parse_qs(link.query)
+        self.assertEqual((link.scheme, link.netloc, q['name'], q['input']), ('shortcuts', 'run-shortcut', ['Ledger SMS'], ['text']))
+        self.assertEqual(set(json.loads(q['text'][0])), {'url', 'key'})
 
 
 class LedgerTest(Base):

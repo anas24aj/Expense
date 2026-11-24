@@ -841,10 +841,27 @@ export function DevicesPage() {
     setMade(r);
     copy(r.setup, toast, 'Setup copied');
   };
+  // tap 2: a new key, handed straight to the installed Shortcut, which saves it
+  const connect = async () => {
+    const r = await add.mutateAsync({ name: 'iPhone', platform: 'iphone' });
+    setMade(r);
+    window.location.href = r.connect_url;
+  };
   return (
     <Page title="Phones" back="/more" subtitle="Bank SMS go straight in. Each phone gets its own key.">
       <Segmented label="Phone type" value={platform} onChange={p => { setPlatform(p); setMade(null); }} options={[{ value: 'iphone', label: 'iPhone' }, { value: 'android', label: 'Android' }]} />
-      {platform === 'iphone' ? (
+      {platform === 'iphone' && shortcut ? (
+        <div className="glass card stack">
+          <div className="steps">
+            <div className="step"><span className="n">1</span><div><b>Install the Shortcut</b><p className="caption">Once per iPhone. Tap <b>Add Shortcut</b> when iOS asks.</p></div></div>
+            <div className="step"><span className="n">2</span><div><b>Connect this iPhone</b><p className="caption">Makes this phone’s key and hands it to the Shortcut. It says <b>Connected</b>.</p></div></div>
+            <div className="step"><span className="n">3</span><div><b>Add the automation</b><p className="caption">Shortcuts → Automation → <b>+</b> → <b>Message</b> → <b>Message Contains</b> <i>SAR</i> → <b>Run Immediately</b> → Next → <b>Ledger SMS</b>. Repeat for <i>INR</i> and <i>Rs</i>. Test by texting yourself “SAR 1.00 test”.</p></div></div>
+          </div>
+          <a className="btn block secondary" href={shortcut}><Icon name="download" />1. Install Shortcut</a>
+          <button className="btn block" onClick={connect} disabled={add.isPending}><Icon name="phone" />2. Connect this iPhone</button>
+          {made && <p className="footnote">Nothing opened? Open this page on the iPhone itself, after step 1.</p>}
+        </div>
+      ) : platform === 'iphone' ? (
         <div className="glass card stack">
           {!made ? <>
             <p className="caption">First make a key for this iPhone. Then add one Messages automation per currency word. Bank senders aren’t contacts, so the automation matches the words in the message, not the sender.</p>
@@ -865,11 +882,6 @@ export function DevicesPage() {
             <button className="btn block secondary" onClick={() => copy('Authorization', toast, 'Header name copied')}><Icon name="copy" />Copy header name: Authorization</button>
             <button className="btn block secondary" onClick={() => copy(`Bearer ${made.key}`, toast, 'Header value copied')}><Icon name="copy" />Copy header value (Bearer key)</button>
             <p className="footnote">The key is shown once. If you lose it, remove this phone and add it again.</p>
-          </>}
-          {shortcut && <>
-            <p className="caption">Or install the ready Shortcut: it asks for the setup once (paste it), then in step 1 pick <b>Run Shortcut → Ledger Send SMS</b> with <b>Shortcut Input</b> instead of steps 2–3.</p>
-            <a className="btn block" href={shortcut}><Icon name="download" />Install Shortcut</a>
-            {made && <button className="btn block secondary" onClick={() => copy(made.setup, toast, 'Setup copied')}><Icon name="copy" />Copy setup for the Shortcut</button>}
           </>}
         </div>
       ) : (

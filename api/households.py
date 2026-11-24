@@ -5,6 +5,7 @@ import re
 import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from api import auth, emailer, valid
@@ -426,9 +427,13 @@ def shared_with_me(req):
     return {'items': items}
 
 
+SHORTCUT_NAME = 'Ledger SMS'  # the name scripts/make_shortcut.py's shortcut has on the phone (its file name)
+
+
 def shortcut_url():
     """The iOS Shortcut to install: SHORTCUT_URL (e.g. an iCloud link), else the signed file in web/public when it was built in."""
-    return os.environ.get('SHORTCUT_URL', '') or ('/ledger-sms.shortcut' if (DIST / 'ledger-sms.shortcut').is_file() else '')
+    file = SHORTCUT_NAME + '.shortcut'
+    return os.environ.get('SHORTCUT_URL', '') or ('/' + quote(file) if (DIST / file).is_file() else '')
 
 
 @route('GET', '/api/devices')
@@ -445,8 +450,10 @@ def add_device(req):
     d = req.hh.insert('devices', user_id=req.user['id'], member_id=req.member['id'], name=name, platform=platform,
                       key_hash=auth.sha(key), created_at=now(), last_seen='')
     url = auth.base_url(req) + '/api/ingest/sms/batch'  # phones post {messages: [...]} here with the key
-    return 201, {'device': device_view(req.hh.get('devices', d['id'])), 'key': key, 'sms_url': url,
-                 'setup': json.dumps({'url': url, 'key': key}), 'shortcut_url': shortcut_url()}
+    setup = json.dumps({'url': url, 'key': key})
+    return 201, {'device': device_view(req.hh.get('devices', d['id'])), 'key': key, 'sms_url': url, 'setup': setup, 'shortcut_url': shortcut_url(),
+                 # tap 2 on an iPhone with the shortcut installed: it saves this setup for itself
+                 'connect_url': f'shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(setup)}'}
 
 
 @route('DELETE', '/api/devices/{id}')
