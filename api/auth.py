@@ -19,6 +19,7 @@ from server import hash_password, password_matches  # PBKDF2, shared with v2 so 
 
 SESSION_DAYS = 365
 MAX_FAILURES, LOCKOUT_SECONDS = 10, 15 * 60
+ACCOUNT_FAILURES, MAX_SIGNUPS = 20, 5  # per account (any IP) and signups per IP, in the same 15 minutes
 RESET_MINUTES = 30
 INVITE_DAYS = 14
 MIN_PASSWORD = 8
@@ -56,11 +57,32 @@ def _ip(req):
     return (req.environ.get('HTTP_X_FORWARDED_FOR') or req.environ.get('REMOTE_ADDR') or '?').split(',')[0].strip()
 
 
+def _tries(db, key, t):
+    return db.one('SELECT COUNT(*) AS n FROM login_failures WHERE ip = :k AND at > :since', k=key, since=t - LOCKOUT_SECONDS)['n']
+
+
+def _count_try(db, key, t):
+    """One more try for `key` (an IP, 'u:'+login, 'f:'+IP or 's:'+IP) in login_failures, dropping the expired ones."""
+    db.run('DELETE FROM login_failures WHERE at <= :since', since=t - LOCKOUT_SECONDS)
+    db.run('INSERT INTO login_failures (ip, at) VALUES (:k, :at)', k=key, at=t)
+
+
 # ---------- sessions ----------
+
+def _session_mac(db, user, expires):
+    # session_epoch is left out while 0 so the cookies made before migration 014 stay valid
+    epoch = user.get('session_epoch') or 0
+    return _mac(db, f"session:{user['id']}:{expires}:{user['pw_hash'][-24:]}" + (f':{epoch}' if epoch else ''))
+
+
+def end_sessions(db, user_id):
+    """Sign this user out everywhere: every session cookie made so far stops working."""
+    db.run('UPDATE users SET session_epoch = session_epoch + 1 WHERE id = :id', id=user_id)
+
 
 def _session_value(db, user):
     expires = int(time.time()) + SESSION_DAYS * 86400
-    return f"{user['id']}.{expires}.{_mac(db, 'session:' + user['id'] + ':' + str(expires) + ':' + user['pw_hash'][-24:])}"
+    return f"{user['id']}.{expires}.{_session_mac(db, user, expires)}"
 
 
 def _sign_in(req, user, household_id=None):
@@ -76,7 +98,7 @@ def current_user(req):
     if len(parts) != 3 or not valid.ID.match(parts[0]) or not parts[1].isdigit() or int(parts[1]) < time.time():
         return None
     user = req.db.one('SELECT * FROM users WHERE id = :id', id=parts[0])
-    good = user and hmac.compare_digest(parts[2], _mac(req.db, f"session:{user['id']}:{parts[1]}:{user['pw_hash'][-24:]}"))
+    good = user and hmac.compare_digest(parts[2], _session_mac(req.db, user, parts[1]))
     return user if good else None
 
 
@@ -212,6 +234,11 @@ def _email(v):
 def signup(req):
     b = req.json
     email, password, name = _email(b.get('email')), _password(b.get('password')), valid.text(b.get('name'), 'name')
+    ip, t = _ip(req), int(time.time())
+    if not (ip == '?' or not req.db.pg and ip in ('127.0.0.1', '::1')):  # the loader signs up in-process, locally
+        if _tries(req.db, 's:' + ip, t) >= MAX_SIGNUPS:
+            raise ApiError(429, 'too many new accounts from here: wait 15 minutes')
+        _count_try(req.db, 's:' + ip, t)
     invite = b.get('invite')
     contact = invite if isinstance(invite, str) and invite.startswith(CONTACT_TOKEN) else None
     invite = None if contact else invite
@@ -232,14 +259,15 @@ def signup(req):
 @route('POST', '/api/auth/login', auth='public')
 def login(req):
     b, db, ip, t = req.json, req.db, _ip(req), int(time.time())
-    if db.one('SELECT COUNT(*) AS n FROM login_failures WHERE ip = :ip AND at > :since', ip=ip, since=t - LOCKOUT_SECONDS)['n'] >= MAX_FAILURES:
-        raise ApiError(429, 'too many wrong tries: wait 15 minutes')
     who = b.get('login') if isinstance(b.get('login'), str) else ''
     who, password = who.strip().lower()[:254], b.get('password') if isinstance(b.get('password'), str) else ''
+    if _tries(db, ip, t) >= MAX_FAILURES or who and _tries(db, 'u:' + who, t) >= ACCOUNT_FAILURES:
+        raise ApiError(429, 'too many wrong tries: wait 15 minutes')
     user = who and (db.one('SELECT * FROM users WHERE email = :w OR username = :w', w=who) or _from_v2(db, who, password[:200]))
     if not user or not password_matches(password[:200], user['pw_hash']):
-        db.run('DELETE FROM login_failures WHERE at <= :since', since=t - LOCKOUT_SECONDS)
-        db.run('INSERT INTO login_failures (ip, at) VALUES (:ip, :at)', ip=ip, at=t)
+        _count_try(db, ip, t)
+        if who:
+            _count_try(db, 'u:' + who, t)
         raise ApiError(401, 'wrong email or password')
     contact = isinstance(b.get('invite'), str) and b['invite'].startswith(CONTACT_TOKEN)
     if contact:
@@ -266,6 +294,10 @@ def _from_v2(db, email, password):
 
 @route('POST', '/api/auth/logout', auth='public')
 def logout(req):
+    """{"all": true}: sign out on every device too."""
+    user = current_user(req)
+    if user and isinstance(req.json, dict) and req.json.get('all') is True:
+        end_sessions(req.db, user['id'])
     req.set_cookie('session', '', 0)
     req.set_cookie('hh', '', 0)
     return {'ok': True}
@@ -305,10 +337,10 @@ def change_password(req):
 @route('POST', '/api/auth/forgot', auth='public')
 def forgot(req):
     db, ip, t = req.db, _ip(req), int(time.time())
-    # each request counts toward the per-IP lockout, so nobody can flood an inbox through this form
-    if db.one('SELECT COUNT(*) AS n FROM login_failures WHERE ip = :ip AND at > :since', ip=ip, since=t - LOCKOUT_SECONDS)['n'] >= MAX_FAILURES:
+    # its own count per IP, so nobody can flood an inbox through this form, and it never locks anyone out of signing in
+    if _tries(db, 'f:' + ip, t) >= MAX_FAILURES:
         raise ApiError(429, 'too many requests: wait 15 minutes')
-    db.run('INSERT INTO login_failures (ip, at) VALUES (:ip, :at)', ip=ip, at=t)
+    _count_try(db, 'f:' + ip, t)
     email = req.json.get('email')
     user = isinstance(email, str) and req.db.one('SELECT * FROM users WHERE email = :e', e=email.strip().lower()[:254])
     if user and emailer.configured():  # no mail: the owner makes a reset code instead (households.member_reset_code)

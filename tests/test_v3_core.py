@@ -74,8 +74,12 @@ class Client:
         return out
 
 
+_ips = iter(range(1, 60000))
+
+
 def signup(email, name='Anas', password='correct horse', **extra):
-    c = Client()
+    n = next(_ips)
+    c = Client(ip=f'10.200.{n // 250}.{n % 250}')  # a new address each: signups are limited per IP
     c.ok('POST', '/api/auth/signup', {'email': email, 'password': password, 'name': name, **extra})
     return c
 
@@ -112,6 +116,31 @@ class AuthTest(Base):
             self.assertEqual(c.call('POST', '/api/auth/login', {'login': 'lock@x.com', 'password': 'wrong pass'})[0], 401)
         self.assertEqual(c.call('POST', '/api/auth/login', {'login': 'lock@x.com', 'password': 'correct horse'})[0], 429)
         Client(ip='10.9.9.8').ok('POST', '/api/auth/login', {'login': 'lock@x.com', 'password': 'correct horse'})
+
+    def test_limits_per_account_forgot_signup_and_sign_out_everywhere(self):
+        """#9: wrong passwords from many IPs lock the account; forgot has its own count (it never blocks signing in);
+        signups are throttled per IP but not for the loader (local, SQLite); "sign out everywhere" and removal revoke."""
+        signup('many@x.com')
+        for i in range(20):
+            Client(ip=f'10.7.0.{i}').call('POST', '/api/auth/login', {'login': 'many@x.com', 'password': 'wrong pass'})
+        self.assertEqual(Client(ip='10.7.1.1').call('POST', '/api/auth/login', {'login': 'many@x.com', 'password': 'correct horse'})[0], 429)
+        f = Client(ip='10.6.0.1')
+        for _ in range(10):
+            f.ok('POST', '/api/auth/forgot', {'email': 'nobody@x.com'})
+        self.assertEqual(f.call('POST', '/api/auth/forgot', {'email': 'nobody@x.com'})[0], 429)
+        f.ok('POST', '/api/auth/login', {'login': 'lock2@x.com', 'password': 'x'}, status=(401,))  # still allowed to try
+        s = Client(ip='10.5.0.1')
+        for i in range(5):
+            s.ok('POST', '/api/auth/signup', {'email': f's{i}@x.com', 'password': 'correct horse', 'name': 'S'})
+        self.assertEqual(s.call('POST', '/api/auth/signup', {'email': 's9@x.com', 'password': 'correct horse', 'name': 'S'})[0], 429)
+        Client(ip='127.0.0.1').ok('POST', '/api/auth/signup', {'email': 'loader@x.com', 'password': 'correct horse', 'name': 'L'})
+        a = signup('epoch@x.com')
+        b = Client()
+        b.ok('POST', '/api/auth/login', {'login': 'epoch@x.com', 'password': 'correct horse'})
+        a.ok('POST', '/api/auth/logout', {'all': True})
+        self.assertEqual(b.call('GET', '/api/auth/me')[0], 401)
+        b.ok('POST', '/api/auth/login', {'login': 'epoch@x.com', 'password': 'correct horse'})
+        b.ok('GET', '/api/auth/me')  # a new sign-in works again
 
     def test_password_change_ends_other_sessions(self):
         a = signup('pw@x.com')

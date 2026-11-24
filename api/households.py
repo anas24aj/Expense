@@ -187,6 +187,8 @@ def remove_member(req):
     req.hh.update('members', m['id'], removed_at=now())
     req.hh.run('UPDATE devices SET revoked_at = :t WHERE household_id = :hid AND member_id = :m AND revoked_at IS NULL', t=now(), m=m['id'])
     req.hh.run('DELETE FROM mcp_keys WHERE household_id = :hid AND user_id = :u', u=m['user_id'] or '')
+    if m['user_id']:
+        auth.end_sessions(req.db, m['user_id'])
     return {'id': m['id'], 'deleted': True}
 
 

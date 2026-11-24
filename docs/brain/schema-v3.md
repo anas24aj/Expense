@@ -13,13 +13,14 @@ Driven by the owner's feedback: the app is for him *and his family*; people must
 
 ## Identity and sharing
 ```
-users(id, email UNIQUE, username UNIQUE, pw_hash, created_at, last_seen)
+users(id, email UNIQUE, username UNIQUE, pw_hash, created_at, last_seen, session_epoch)  -- session_epoch +1 signs out everywhere; 014
 households(id, name, base_currency, home_currency, created_at)          -- "Anas family"
 members(household_id, user_id NULL, display_name, relation, role, ...)  -- role: owner|admin|member|viewer
                                                                            user_id NULL = a family member without login (mother)
 invites(id, household_id, email, role, token_hash, expires_at)
 devices(id, user_id, household_id, name, platform, key_hash, last_seen, revoked_at)
 password_resets(id, user_id, token_hash, expires_at, used_at)
+login_failures(ip, at)   -- tries in the last 15 min, keyed by IP, 'u:'+login, 'f:'+IP (forgot) or 's:'+IP (signup)
 app_secrets(name, value)
 ```
 A user can belong to several households (own + parents'). Each account/commitment has `visibility`

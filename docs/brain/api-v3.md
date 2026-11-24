@@ -14,12 +14,12 @@ Conventions
 ## Auth & account (`api/auth.py`)
 | Method | Path | Body → Response |
 |---|---|---|
-| POST | /auth/signup | `{email, password, name}` → `{user, household}`; creates user + household "<name>'s family" + owner member; signs in. 409 if email taken. Accepts `invite` token to join an existing household instead. |
-| POST | /auth/login | `{login (email or username), password}` → `{user}`; 401 wrong, 429 locked (10 fails/15 min/IP) |
-| POST | /auth/logout | → `{ok}` |
+| POST | /auth/signup | `{email, password, name}` → `{user, household}`; creates user + household "<name>'s family" + owner member; signs in. 409 if email taken; 429 after 5 an IP in 15 min (not for a local loader on SQLite or a call with no IP). Accepts `invite` token to join an existing household instead. |
+| POST | /auth/login | `{login (email or username), password}` → `{user}`; 401 wrong, 429 locked (10 fails/15 min per IP, or 20 per account from any IP) |
+| POST | /auth/logout | `{all?: true}` → `{ok}`; `all` signs this user out on every device (removing a member does too) |
 | GET | /auth/me | → `{user: {id,email,username,name}, household: {id,name,base_currency,home_currency,timezone}, member: {id,display_name,role,relation}, households: [{id,name,role}]}` (401 if signed out) |
 | POST | /auth/password | `{current, new}` → `{ok}` (other sessions end) |
-| POST | /auth/forgot | `{email}` → `{ok}` always; emails a link if RESEND_API_KEY+MAIL_FROM, else owner sees it in household admin |
+| POST | /auth/forgot | `{email}` → `{ok}` always (429 after 10 an IP in 15 min, its own count: it never locks sign-in); emails a link if RESEND_API_KEY+MAIL_FROM, else owner sees it in household admin |
 | POST | /auth/reset | `{token, password}` → `{user}` signed in; token single-use, 30 min |
 | PATCH | /auth/me | `{name?, username?}` → user |
 
