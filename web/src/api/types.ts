@@ -120,6 +120,8 @@ export interface MonthInsight {
   loss?: { total: Money; last: Money; by_category: { category: string; amount: Money }[] };
   saved?: Money; last_month?: { month: string; income: Money; spent: Money; saved: Money };
   trend?: { month: string; spent: Money; income: Money }[];
+  // the same month per currency, as spent (never converted or added): Saudi first, then India
+  by_currency?: { currency: Currency; spent: Money; income: Money; loss: Money; trend: { month: string; spent: Money; income: Money }[]; by_category: { category: string; amount: Money }[] }[];
 }
 /** /insights/payoff: cards first (costliest first), EMIs as scheduled; months counted from this month. */
 export interface Payoff {
@@ -168,10 +170,12 @@ export interface ClaimImport { claim: Claim | null; matched: ClaimRow[]; unmatch
 // Overview (api/overview.py): net worth by country, the month planner, money movement, one person, review by merchant.
 export interface NetCountry { code: 'SA' | 'IN' | 'OTHER'; currency: Currency; cash: Money; property: Money; cards: Money; loans: Money; assets: Money; liabilities: Money; net: Money; net_base: Money }
 export interface NetWorth { currency: Currency; fx: { SAR_INR: number; at: string | null }; assets: Money; liabilities: Money; net: Money; countries: NetCountry[];
-  losses: { month: Money; year: Money; loan_interest_month: Money; items: Txn[] }; history?: { month: string; net: Money }[] }
+  losses: { month: Money; year: Money; loan_interest_month: Money; items: Txn[];
+    by_currency?: { currency: Currency; month: Money; year: Money; loan_interest_month: Money }[] }; history?: { month: string; net: Money }[] }
 export interface PlanLine { kind: 'commitment' | 'emi' | 'card' | 'revolving' | 'person' | 'fund'; name: string; amount: Money; base: Money; day: string | null; country: string;
   account_id: string | null; account_name: string | null; paid: boolean; counted: boolean; link: string; note?: string | null; overdue?: boolean; ref?: string | null }
 export interface PlanMonth { month: string; income: Money; out: Money; surplus: Money; short: Money | null; lines: PlanLine[]; revolving?: Money;
+  by_currency?: { currency: Currency; income: Money; out: Money; revolving: Money; left: Money }[]; // each currency on its own, never added
   pay_from: { account_id: string; account_name: string; currency: Currency; total: Money; items: { name: string; amount: Money; day: string | null }[] }[];
   move_to_india: { amount: Money; inr: Money; by: string | null; from: string | null; to: string | null } | null; india: { due: Money; cash: Money } }
 export interface MonthPlan { currency: Currency; fx: { SAR_INR: number }; months: PlanMonth[] }

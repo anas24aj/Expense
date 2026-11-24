@@ -85,6 +85,18 @@ def history(ctx, net_now, months=6):
     return out + [{'month': ctx['today'][:7], 'net': _M(net_now, ctx['cur'])}]
 
 
+def _losses_by_ccy(ctx, month):
+    """The same losses per currency, as charged (never converted): Saudi and India apart."""
+    out = []
+    for c in sorted({t['currency'] for t in ctx['txns']}, key=insights.ccy_key):
+        x = insights.in_ccy(ctx, c)
+        splits = [insights.spend_split(x, engine.add_months(month, -k))[1] for k in range(12)]
+        year = sum(sum(s.values()) for s in splits)
+        if year:
+            out.append({'currency': c, 'month': _M(sum(splits[0].values()), c), 'year': _M(year, c), 'loan_interest_month': _M(splits[0].get('Loan interest', 0), c)})
+    return out
+
+
 def losses(ctx):
     """Money lost to charges (card interest, EMI interest, bank and FX fees), this month and over the last 12 months:
     insights.spend_split, the same figure as Month's "lost", with the EMI interest part shown as "of which"."""
@@ -94,6 +106,7 @@ def losses(ctx):
     recent = sorted(fees, key=lambda t: (t['day'], t['id']), reverse=True)[:10]
     return {'month': _M(sum(splits[0].values()), ctx['cur']), 'year': _M(sum(sum(x.values()) for x in splits), ctx['cur']),
             'loan_interest_month': _M(splits[0].get('Loan interest', 0), ctx['cur']),
+            'by_currency': _losses_by_ccy(ctx, month),
             'items': plan.txn_views(ctx, [ctx['by_id'][t['id']] for t in recent if t['id'] in ctx['by_id']])}
 
 
@@ -280,7 +293,37 @@ def _plan_month(ctx, m, look, india_cash, people):
            for aid, xs in sorted(by_account.items(), key=lambda kv: min(x['day'] or '9999' for x in kv[1]))]
     return {'month': m, 'income': look['income'], 'out': _M(out, base), 'surplus': _M(surplus, base), 'short': _M(-surplus, base) if surplus < 0 else None,
             'lines': lines, 'pay_from': pay, 'move_to_india': move, 'revolving': _M(sum(x['base']['minor'] for x in lines if x['kind'] == 'revolving'), base),
-            'india': {'due': _M(inr_due, 'INR'), 'cash': _M(india_cash, 'INR')}}
+            'india': {'due': _M(inr_due, 'INR'), 'cash': _M(india_cash, 'INR')}, 'by_currency': _plan_by_ccy(ctx, m, look['income'], lines)}
+
+
+def _income_by_ccy(ctx, m, income):
+    """The month's expected income in the currency it is paid in (salary history); what the history does not explain
+    (the salary setting or the guess from past credits) counts in the salary currency."""
+    latest, out = {}, defaultdict(int)
+    for e in sorted(ctx['eng_settings'].get('salary_history') or (), key=lambda e: e['from_month']):
+        if e['kind'] == 'base' and e['from_month'] <= m:
+            latest[e.get('member_id')] = e
+        elif e['kind'] != 'base' and e['from_month'] == m:
+            out[e['currency']] += e['amount_minor']
+    for e in latest.values():
+        out[e['currency']] += e['amount_minor']
+    rest = income['minor'] - sum(_conv(ctx, v, c, income['currency']) for c, v in out.items())
+    if rest >= 100:  # more than rounding
+        c = ctx['eng_settings'].get('salary_currency') or income['currency']
+        out[c] += round(_conv(ctx, rest, income['currency'], c))
+    return out
+
+
+def _plan_by_ccy(ctx, m, income, lines):
+    """The month per currency, never added: income, counted dues, revolving debt and what is left (negative = short in
+    that currency; India's dues are usually met by moving money from Saudi)."""
+    inc = _income_by_ccy(ctx, m, income)
+    out = []
+    for c in sorted(set(inc) | {x['amount']['currency'] for x in lines if x['counted'] or x['kind'] == 'revolving'}, key=insights.ccy_key):
+        due = sum(x['amount']['minor'] for x in lines if x['counted'] and x['amount']['currency'] == c)
+        rev = sum(x['amount']['minor'] for x in lines if x['kind'] == 'revolving' and x['amount']['currency'] == c)
+        out.append({'currency': c, 'income': _M(inc.get(c, 0), c), 'out': _M(due, c), 'revolving': _M(rev, c), 'left': _M(inc.get(c, 0) - due, c)})
+    return out
 
 
 def plan_months(ctx, n=2):

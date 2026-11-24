@@ -233,6 +233,32 @@ class ReviewFixesTest(test_v3_plan.PlanTest):
         bad = {'details': {'auto_tag': {'categories': {'Groceries': {'cost_type': 'maid', 'from': 'soon'}}}}}
         self.assertEqual(self.call('PATCH', f'/api/assets/{home}', bad)[0], 400)
 
+    def test_home_per_currency(self):
+        """Home shows Saudi and India apart: the month (trend, categories, losses), the Expected card and the fees card
+        each come per currency as spent, never converted or added; only the net-worth line combines them."""
+        inr = self.acct('bank', 'HDFC', 'INR', 'IN', 50000_00)
+        self.on(self.bank, 300_00, 'debit', 'Panda groceries', self.today)
+        self.on(inr, 2000_00, 'debit', 'Big Bazaar', self.today, currency='INR')
+        self.on(inr, 150_00, 'debit', 'FINANCE CHARGE', self.today, currency='INR', purpose='fee')
+        self.ok('PUT', '/settings', {'salary_minor': 10000_00, 'salary_currency': 'SAR'})
+        self.ok('POST', '/commitments', {'name': 'School', 'kind': 'school', 'amount_minor': 4000_00, 'currency': 'INR', 'cycle_months': 1,
+                                         'next_due': self.today, 'country': 'IN'})
+        m = {x['currency']: x for x in self.ok('GET', '/insights/home')['month']['by_currency']}
+        self.assertEqual(list(m), ['SAR', 'INR'])
+        self.assertEqual(m['SAR']['spent'], M(300_00))
+        self.assertEqual(m['INR']['spent'], M(2150_00, 'INR'))  # as spent, fee included: not converted to SAR
+        self.assertEqual(m['INR']['loss'], M(150_00, 'INR'))
+        self.assertEqual(m['INR']['trend'][-1]['spent'], m['INR']['spent'])
+        self.assertEqual(len(m['SAR']['trend']), 12)
+        self.assertTrue(all(c['amount']['currency'] == 'INR' for c in m['INR']['by_category']))
+        p = {x['currency']: x for x in self.ok('GET', '/insights/plan')['months'][0]['by_currency']}
+        self.assertEqual((p['SAR']['income'], p['INR']['income']), (M(10000_00), M(0, 'INR')))
+        self.assertEqual(p['INR']['out'], M(4000_00, 'INR'))
+        self.assertEqual(p['INR']['left'], M(-4000_00, 'INR'))
+        f = {x['currency']: x for x in self.ok('GET', '/insights/networth')['losses']['by_currency']}
+        self.assertEqual(list(f), ['INR'])  # no Saudi fees: no Saudi line
+        self.assertEqual((f['INR']['month'], f['INR']['year']), (M(150_00, 'INR'), M(150_00, 'INR')))
+
 
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only: PlanTest's own tests run in their module
     setattr(ReviewFixesTest, _name, None)

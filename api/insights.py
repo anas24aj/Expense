@@ -383,6 +383,34 @@ def spend_split(ctx, m):
     return cats, loss
 
 
+CCY_ORDER = {'SAR': 0, 'INR': 1}  # Saudi first, then India, then anything else
+
+
+def ccy_key(c):
+    return CCY_ORDER.get(c, 9), c
+
+
+def in_ccy(ctx, c):
+    """ctx with only the transactions in currency c and c as its currency: every figure comes out as spent, never converted."""
+    return {**ctx, 'txns': [t for t in ctx['txns'] if t['currency'] == c], 'cur': c}
+
+
+def by_currency(ctx, m):
+    """Month m per currency, never added together: spent, income, the 12-month trend, categories and losses."""
+    months = [engine.add_months(m, -k) for k in range(11, -1, -1)]
+    ccys = sorted({t['currency'] for t in ctx['txns'] if months[0] <= t['day'][:7] <= m and (engine.counted(t) or t['direction'] == 'credit')}, key=ccy_key)
+    out = []
+    for c in ccys:
+        x = in_ccy(ctx, c)
+        cats, loss = spend_split(x, m)
+        trend = [{'month': k, 'spent': M(engine.spent(x['txns'], k, c, ctx['r']), c), 'income': M(engine.income_of(x['txns'], k, c, ctx['r']), c)} for k in months]
+        if not any(t['spent']['minor'] or t['income']['minor'] for t in trend):
+            continue
+        out.append({'currency': c, 'spent': trend[-1]['spent'], 'income': trend[-1]['income'], 'trend': trend, 'loss': M(sum(loss.values()), c),
+                    'by_category': [{'category': k, 'amount': M(y, c)} for k, y in sorted(cats.items(), key=lambda kv: -kv[1])]})
+    return out
+
+
 def month(req, ctx, m):
     cur = ctx['cur']
     owes, owed = people_totals(ctx, req.hh)
@@ -411,6 +439,7 @@ def month(req, ctx, m):
     v['trend'] = [{'month': x, 'spent': M(engine.spent(ctx['txns'], x, cur, ctx['r']), cur), 'income': M(engine.income_of(ctx['txns'], x, cur, ctx['r']), cur)}
                   for x in (engine.add_months(m, -k) for k in range(11, -1, -1))]
     v['spent_by_currency'] = [M(x, c) for c, x in sorted(by_ccy.items())]  # as spent, never converted: the Saudi / India split
+    v['by_currency'] = by_currency(ctx, m)
     v['interest_month'] = v.pop('interest_this_month')
     v['fx'] = ctx['rate']
     return v

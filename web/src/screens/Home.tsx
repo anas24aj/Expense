@@ -1,6 +1,6 @@
 import { Link, Navigate } from 'react-router-dom';
 import { useApi } from '../api/client';
-import type { Account, Commitment, Home, HouseholdFull, Items, MonthPlan, NetWorth, Payoff, Settings, Statement, Trip } from '../api/types';
+import type { Account, Commitment, Home, HouseholdFull, Items, Money as MoneyT, MonthInsight, MonthPlan, NetWorth, Payoff, Settings, Statement, Trip } from '../api/types';
 import { dueLabel, fmt, monthLabel, today } from '../lib/format';
 import { ErrorCard, Icon, InstallBanner, List, ListRow, MiniBars, Money, Monies, PageSkeleton, Page, Section, Sparkline, StatusBadge, Tile } from '../ui';
 import { DebtFreeLine } from './Month';
@@ -14,6 +14,7 @@ export const DueRow = ({ c, onClick }: { c: Commitment; onClick?: () => void }) 
   return <ListRow icon={<Tile icon={icon} color={color} />} title={c.name} sub={<>{dueLabel(c.next_due)}{c.cycle_months > 1 ? ` · every ${c.cycle_months} months` : ''}</>}
     end={<Money m={c.amount} />} endSub={<StatusBadge status={c.status} />} onClick={onClick} chevron={false} />;
 };
+export const CCY_FLAG: Record<string, string> = { SAR: '🇸🇦', INR: '🇮🇳' };
 export const FLAG: Record<string, [string, string]> = { SA: ['🇸🇦', 'Saudi'], IN: ['🇮🇳', 'India'], OTHER: ['🌍', 'Elsewhere'] };
 
 function daysTo(dom: number | null) {
@@ -70,9 +71,31 @@ function GetStarted({ steps }: { steps: Step[] }) {
   );
 }
 
+const TopCats = ({ cats }: { cats: { category: string; amount: MoneyT }[] }) => {
+  const top = cats.slice(0, 3), max = Math.max(1, ...top.map(c => c.amount.minor));
+  return <div className="stack-sm" style={{ marginTop: 10 }}>{top.map(c => (
+    <div key={c.category}><div className="between caption"><span className="ellipsis">{c.category}</span><Money m={c.amount} /></div>
+      <div className="meter"><i style={{ width: `${Math.max(2, 100 * c.amount.minor / max)}%` }} /></div></div>
+  ))}</div>;
+};
+
+/** One currency's month on Home: spent, the last 6 months, top categories, income and losses, all as spent. */
+function CcyMonth({ cc }: { cc: NonNullable<MonthInsight['by_currency']>[number] }) {
+  const t6 = cc.trend.slice(-6), avg = t6.reduce((a, t) => a + t.spent.minor, 0) / Math.max(1, t6.length) / 100;
+  const money = (v: number) => fmt({ minor: Math.round(v * 100), currency: cc.currency }, { compact: true });
+  return (
+    <div className="ccy-col">
+      <div className="between" style={{ alignItems: 'baseline' }}><span className="caption">{CCY_FLAG[cc.currency] || cc.currency} Spent</span>
+        <b className="num" style={{ font: '700 22px var(--font-display)', letterSpacing: '-.02em' }}><Money m={cc.spent} /></b></div>
+      {t6.length > 1 && <div style={{ marginTop: 6 }}><MiniBars items={t6.map(t => ({ label: monthLabel(t.month), value: t.spent.minor / 100 }))} avg={avg} height={88} format={money} label={`Spending in ${cc.currency}, last 6 months`} /></div>}
+      <TopCats cats={cc.by_category} />
+      <p className="caption" style={{ marginTop: 6 }}>Income <Money m={cc.income} compact />{cc.loss.minor ? <> · <span className="neg">lost <Money m={cc.loss} compact /></span></> : null}</p>
+    </div>
+  );
+}
+
 function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h: Home; n: NetWorth; setup: Step[] | null; payday: number | null; trip?: Trip; hasAccounts: boolean; payoff?: Payoff; plan?: MonthPlan }) {
   const m = h.month;
-  const top = m.by_category.slice(0, 3), topMax = Math.max(1, ...top.map(c => c.amount.minor));
   const urgent = h.alerts.filter(a => a.level !== 'info' && !a.top);
   const top6 = (m.trend || []).slice(-6), avg = top6.length ? top6.reduce((a, t) => a + t.spent.minor, 0) / top6.length / 100 : 0;
   const money = (v: number) => fmt({ minor: Math.round(v * 100), currency: m.currency }, { compact: true });
@@ -121,19 +144,20 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
       <Link to={`/month/${m.month}`} className="glass card span-2" style={{ color: 'inherit' }} aria-label={`${monthLabel(m.month, true)} overview`}>
         <div className="between"><span className="card-title" style={{ margin: 0 }}>{monthLabel(m.month, true)}</span><Icon name="chevR" className="chev" size={14} /></div>
         <div className="between" style={{ marginTop: 6, alignItems: 'baseline' }}>
-          <div><span className="caption">Spent </span><b className="num" style={{ font: '700 26px var(--font-display)', letterSpacing: '-.02em' }}>{m.spent_by_currency?.length ? <Monies items={m.spent_by_currency} /> : fmt(m.spent)}</b></div>
-          {m.last_month && <span className="caption">{monthLabel(m.last_month.month)} <Money m={m.last_month.spent} compact /></span>}
+          {m.by_currency?.length ? <span className="caption">Saudi and India apart</span> : <>
+            <div><span className="caption">Spent </span><b className="num" style={{ font: '700 26px var(--font-display)', letterSpacing: '-.02em' }}>{m.spent_by_currency?.length ? <Monies items={m.spent_by_currency} /> : fmt(m.spent)}</b></div>
+            {m.last_month && <span className="caption">{monthLabel(m.last_month.month)} <Money m={m.last_month.spent} compact /></span>}
+          </>}
         </div>
-        {top6.length > 1 && <div style={{ marginTop: 8 }}>
-          <MiniBars items={top6.map(t => ({ label: monthLabel(t.month), value: t.spent.minor / 100 }))} avg={avg} height={96} format={money} label="Spending, last 6 months" />
-        </div>}
-        <div className="stack-sm" style={{ marginTop: 10 }}>
-          {top.map(c => (
-            <div key={c.category}><div className="between caption"><span>{c.category}</span><Money m={c.amount} /></div>
-              <div className="meter"><i style={{ width: `${Math.max(2, 100 * c.amount.minor / topMax)}%` }} /></div></div>
-          ))}
-        </div>
-        <p className="caption" style={{ marginTop: 8 }}>Income <Money m={m.income} compact />{m.saved ? <> · saved <Money m={m.saved} compact /></> : null}{m.loss && m.loss.total.minor ? <> · <span className="neg">lost <Money m={m.loss.total} compact /></span></> : null} · all categories · trend and categories in {m.currency}, converted at the same rate</p>
+        {m.by_currency?.length ? <div className="ccy-split" style={{ marginTop: 10 }}>
+          {m.by_currency.map(cc => <CcyMonth key={cc.currency} cc={cc} />)}
+        </div> : <>
+          {top6.length > 1 && <div style={{ marginTop: 8 }}>
+            <MiniBars items={top6.map(t => ({ label: monthLabel(t.month), value: t.spent.minor / 100 }))} avg={avg} height={96} format={money} label="Spending, last 6 months" />
+          </div>}
+          <TopCats cats={m.by_category} />
+        </>}
+        <p className="caption" style={{ marginTop: 8 }}>{m.saved ? <>Saved <Money m={m.saved} compact /> · </> : null}all categories · each currency as spent, never converted</p>
       </Link>
 
       <section className="glass card span-2" aria-label="This month and next">
@@ -143,13 +167,21 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
           {plan.months.map((pm, i) => (
             <Link key={pm.month} to={i ? `/plan?month=${pm.month}` : '/plan'} className="split-col" style={{ color: 'inherit' }}>
               <span className="caption"><b>{i ? 'Next month' : 'This month'}</b> · {monthLabel(pm.month)}</span>
-              <span className="caption">In <span className="pos"><Money m={pm.income} compact /></span></span>
-              <span className="caption">Due <Money m={pm.out} compact /> <span className="footnote">bills, EMIs, card statements</span></span>
-              {!i && pm.revolving && pm.revolving.minor > 0 ? <span className="footnote neg">+ revolving debt <Money m={pm.revolving} compact /> (costs interest)</span> : null}
-              <b className={`num ${pm.short ? 'neg' : 'pos'}`} style={{ fontSize: 20 }}>{pm.short ? <>Short <Money m={pm.short} compact /></> : <>+<Money m={pm.surplus} compact /></>}</b>
+              {pm.by_currency?.length ? pm.by_currency.map(c => (
+                <div key={c.currency} className="stack-sm">
+                  <span className="caption">{CCY_FLAG[c.currency] || c.currency} In <span className="pos"><Money m={c.income} compact /></span> · Due <Money m={c.out} compact /></span>
+                  {!i && c.revolving.minor > 0 ? <span className="footnote neg">+ revolving debt <Money m={c.revolving} compact /> (costs interest)</span> : null}
+                  <b className={`num ${c.left.minor < 0 ? 'neg' : 'pos'}`} style={{ fontSize: 18 }}>{c.left.minor < 0 ? <>Short <Money m={{ ...c.left, minor: -c.left.minor }} compact /></> : <>+<Money m={c.left} compact /></>}</b>
+                </div>
+              )) : <>
+                <span className="caption">In <span className="pos"><Money m={pm.income} compact /></span></span>
+                <span className="caption">Due <Money m={pm.out} compact /></span>
+                <b className={`num ${pm.short ? 'neg' : 'pos'}`} style={{ fontSize: 20 }}>{pm.short ? <>Short <Money m={pm.short} compact /></> : <>+<Money m={pm.surplus} compact /></>}</b>
+              </>}
             </Link>
           ))}
-        </div> : <p className="caption">{m.income.minor ? <>Free this month <Money m={m.free} /></> : 'Set your salary to see what’s free'}</p>}
+        </div> : null}
+        {plan ? <p className="footnote" style={{ marginTop: 6 }}>Due: bills, EMIs, card statements · India is usually paid by moving money from Saudi</p> : <p className="caption">{m.income.minor ? <>Free this month <Money m={m.free} /></> : 'Set your salary to see what’s free'}</p>}
       </section>
 
       {payoff && payoff.debts.length > 0 && (
@@ -163,8 +195,15 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
 
       <Link to="/activity?purpose=fee" className="glass card" style={{ color: 'inherit' }}>
         <span className="card-title" style={{ margin: 0 }}>Lost to fees &amp; interest</span>
-        <div style={{ font: '700 30px var(--font-display)', letterSpacing: '-.02em', marginTop: 6 }} className={`num ${n.losses.month.minor ? 'neg' : ''}`}>{fmt(n.losses.month)}</div>
-        <p className="caption">this month · <Money m={n.losses.year} /> in 12 months{n.losses.loan_interest_month.minor ? <> · of which loan interest <Money m={n.losses.loan_interest_month} /></> : null}</p>
+        {n.losses.by_currency ? (n.losses.by_currency.length ? n.losses.by_currency.map(c => (
+          <div key={c.currency} style={{ marginTop: 6 }}>
+            <div style={{ font: '700 24px var(--font-display)', letterSpacing: '-.02em' }} className={`num ${c.month.minor ? 'neg' : ''}`}>{CCY_FLAG[c.currency] || c.currency} {fmt(c.month)}</div>
+            <p className="caption">this month · <Money m={c.year} /> in 12 months{c.loan_interest_month.minor ? <> · loan interest <Money m={c.loan_interest_month} /></> : null}</p>
+          </div>
+        )) : <p className="caption" style={{ marginTop: 6 }}>Nothing in the last 12 months</p>) : <>
+          <div style={{ font: '700 30px var(--font-display)', letterSpacing: '-.02em', marginTop: 6 }} className={`num ${n.losses.month.minor ? 'neg' : ''}`}>{fmt(n.losses.month)}</div>
+          <p className="caption">this month · <Money m={n.losses.year} /> in 12 months</p>
+        </>}
       </Link>
 
       {urgent.length > 0 && <List className="span-2">{urgent.map((a, i) => (
