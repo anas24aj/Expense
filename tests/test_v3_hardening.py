@@ -45,6 +45,27 @@ class HardeningTest(Base):
         self.assertEqual(v.call('POST', '/api/mcp-key')[0], 403)  # viewers can't make a key
         owner.ok('POST', '/api/transactions', add)  # owners still write
 
+    def test_phone_key_csrf_and_500(self):
+        """#10: a phone key of a member made a viewer can't write; a cookie write from another site is refused (a Bearer
+        call, a same-origin one and one from no browser are not); a 500 names no exception."""
+        owner = signup('po@x.com')
+        m = owner.ok('POST', '/api/members', {'display_name': 'P', 'email': 'pm@x.com', 'role': 'member'})
+        p = signup('pm@x.com', name='P', invite=m['invite']['link'].split('t=')[1])
+        key = p.ok('POST', '/api/devices', {'name': 'p', 'platform': 'android'})['key']
+        sms = {'sender': 'SAB', 'body': 'hello', 'received_at': '2026-11-02T10:00:00Z'}
+        self.assertNotEqual(Client().call('POST', '/api/ingest/sms', sms, bearer=key, env={'HTTP_SEC_FETCH_SITE': 'cross-site'})[0], 403)  # Bearer: no CSRF check
+        owner.ok('PATCH', f"/api/members/{m['id']}", {'role': 'viewer'})
+        self.assertEqual(Client().call('POST', '/api/ingest/sms', sms, bearer=key)[0], 403)
+        add = {'day': '2026-11-02', 'amount_minor': 500, 'currency': 'SAR', 'merchant': 'X'}
+        for headers, code in (({'HTTP_SEC_FETCH_SITE': 'cross-site'}, 403), ({'HTTP_SEC_FETCH_SITE': 'same-site'}, 403),
+                              ({'HTTP_ORIGIN': 'https://evil.example'}, 403), ({'HTTP_SEC_FETCH_SITE': 'same-origin'}, 201),
+                              ({'HTTP_ORIGIN': 'https://test.local'}, 201), ({}, 201)):
+            self.assertEqual(owner.call('POST', '/api/transactions', add, env=headers)[0], code, headers)
+        if not any(rx.pattern == '^/api/test-boom$' for _, rx, _, _ in router._routes):
+            router.route('GET', '/api/test-boom')(lambda req: 1 / 0)
+        code, body = owner.call('GET', '/api/test-boom')
+        self.assertEqual((code, body), (500, {'error': 'something went wrong on our side'}))
+
     def test_shared_needs_the_contact_invite_link(self):
         owner = signup('so@x.com')
         harish = owner.ok('POST', '/api/contacts', {'name': 'Harish', 'email': 'harish2@x.com'})

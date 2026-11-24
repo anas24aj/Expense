@@ -45,11 +45,12 @@ class Client:
     def __init__(self, ip='10.0.0.1'):
         self.cookies, self.ip = {}, ip
 
-    def call(self, method, path, body=None, bearer=None):
+    def call(self, method, path, body=None, bearer=None, env=None):
         path, _, qs = path.partition('?')
         raw = json.dumps(body).encode() if body is not None else b''
-        env = {'REQUEST_METHOD': method, 'PATH_INFO': path, 'QUERY_STRING': qs, 'wsgi.input': io.BytesIO(raw), 'CONTENT_LENGTH': str(len(raw)),
+        extra, env = env, {'REQUEST_METHOD': method, 'PATH_INFO': path, 'QUERY_STRING': qs, 'wsgi.input': io.BytesIO(raw), 'CONTENT_LENGTH': str(len(raw)),
                'REMOTE_ADDR': self.ip, 'HTTP_HOST': 'test.local', 'HTTP_COOKIE': '; '.join(f'{k}={v}' for k, v in self.cookies.items())}
+        env.update(extra or {})
         if bearer:
             env['HTTP_AUTHORIZATION'] = 'Bearer ' + bearer
         got = {}

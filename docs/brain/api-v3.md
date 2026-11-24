@@ -7,7 +7,7 @@ Base: `/api`. JSON in and out. Auth: `session` HttpOnly cookie (web), `Authoriza
 Conventions
 - **Money**: responses use `{"minor": 12345, "currency": "SAR"}` (shown as `Money`). Requests send `amount_minor` (int) + `currency`.
 - Ids are 32-char hex strings. Days `YYYY-MM-DD`, months `YYYY-MM`, times ISO-8601 UTC.
-- Errors: `{"error": "human sentence"}` with 400/401/403/404/409/413/422/429. 500 never leaks internals.
+- Errors: `{"error": "human sentence"}` with 400/401/403/404/409/413/422/429. 500 never leaks internals (no exception name). A cookie-signed write (not GET) from another site is refused with 403: `Sec-Fetch-Site` must be same-origin or none, else `Origin` must match the host; Bearer calls are exempt. A phone key of a viewer (or a removed member) can only read.
 - Lists return `{"items": [...]}` plus extra summary fields where noted. Deletes return `{"id": ..., "deleted": true}`.
 - Every write returns the saved object in the same shape as its GET.
 

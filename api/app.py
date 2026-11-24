@@ -12,7 +12,7 @@ import traceback
 from datetime import datetime, timedelta, timezone
 from http.cookies import SimpleCookie
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlparse
 
 from api.db import DB, Scoped, new_id, now
 
@@ -98,6 +98,9 @@ def _authorize(req, level):
         if not req.device:
             raise ApiError(401, 'unknown or revoked device key')
         req.hh = Scoped(req.db, req.device['household_id'])
+        role = req.hh.one('SELECT role FROM members WHERE id = :m AND household_id = :hid AND removed_at IS NULL', m=req.device['member_id'])
+        if req.method != 'GET' and (not role or role['role'] == 'viewer'):
+            raise ApiError(403, 'viewers can look but not change anything')
         return
     req.user = auth.current_user(req)
     if not req.user:
@@ -138,6 +141,18 @@ def _static(path):
     return DIST / 'index.html' if not path.startswith(('/api/', '/mcp')) else None
 
 
+def _cross_site(environ):
+    """A cookie-signed write sent from another site (CSRF). Browsers send Sec-Fetch-Site; older ones only Origin.
+    A request with a Bearer key carries no cookie, and one with neither header is not from a browser page."""
+    if environ['REQUEST_METHOD'] in ('GET', 'HEAD', 'OPTIONS') or environ.get('HTTP_AUTHORIZATION', '').startswith('Bearer '):
+        return False
+    site = environ.get('HTTP_SEC_FETCH_SITE')
+    if site:
+        return site not in ('same-origin', 'none')
+    origin = environ.get('HTTP_ORIGIN')
+    return bool(origin) and urlparse(origin).netloc != environ.get('HTTP_HOST')
+
+
 def app(environ, start_response):
     def send(status, body, ctype='application/json', headers=()):
         data = body if isinstance(body, bytes) else json.dumps(body, default=str).encode()
@@ -158,6 +173,8 @@ def app(environ, start_response):
         cache = 'public, max-age=31536000, immutable' if '/assets/' in path else 'no-cache'
         return send(200, f.read_bytes(), ctype, [('Cache-Control', cache)])
 
+    if _cross_site(environ):
+        return send(403, {'error': 'this request came from another site'})
     _load()
     db, req = DB(), None
     try:
@@ -182,7 +199,7 @@ def app(environ, start_response):
     except Exception as e:  # never leak internals to the client; log them for Vercel and the errors table
         traceback.print_exc(file=sys.stderr)
         log_error(db, f'{method} {path}', e, req and req.hh)
-        return send(500, {'error': 'something went wrong on our side', 'kind': type(e).__name__})
+        return send(500, {'error': 'something went wrong on our side'})
     finally:
         db.close()
 
