@@ -87,6 +87,16 @@ export function PlanWaterfall({ m }: { m: PlanMonth }) {
 function PlanLines({ m }: { m: PlanMonth }) {
   return (<>
     <div className="between plan-line"><span><b>Salary</b></span><b className="num pos">+{fmt(m.income)}</b></div>
+    {m.expected_in?.length ? <details className="plan-group" open>
+      <summary className="between plan-line"><span>Expected in <span className="caption">· claims, people paying back</span></span>
+        <span className="num pos">+{fmt({ minor: m.expected_in.reduce((a, x) => a + x.base.minor, 0), currency: m.out.currency })}</span></summary>
+      <List>{m.expected_in.map((x, i) => (
+        <Link key={i} to={x.link} className="list-row no-icon" style={{ minHeight: 48 }}>
+          <div className="body"><div className="title">{x.name}</div><div className="sub">expected {when(x.day)}</div></div>
+          <div className="end"><span className="amt pos"><Money m={x.amount} /></span></div>
+        </Link>
+      ))}</List>
+    </details> : null}
     {LINE_GROUPS.map(([kind, label]) => {
       const xs = m.lines.filter(l => l.kind === kind);
       if (!xs.length) return null;
@@ -129,6 +139,7 @@ function MonthPlanner({ index }: { index: number }) {
       <div className="glass card stack-sm">
         <PlanLines m={m} />
         <div className={`between plan-total ${short ? 'neg' : 'pos'}`}><b>{short ? 'Short by' : 'Left over'}</b><b className="num">{fmt(short ? m.short : m.surplus)}</b></div>
+        {m.expected_in?.length && m.net ? <div className={`between plan-line ${m.net.minor < 0 ? 'neg' : 'pos'}`}><span>Net with expected in <span className="caption">· in − out</span></span><b className="num">{fmt(m.net)}</b></div> : null}
       </div>
 
       <Section title={`The plan for ${monthLabel(m.month, true)}`}>

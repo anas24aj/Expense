@@ -150,7 +150,7 @@ export type DebtFree = { month: string | null; months: number | null };
 export interface Advice { note?: string; emergency: { months_covered: number | null; target: Money }; steps: { title: string; why: string; amount: Money | null }[] }
 export interface Alert { level: 'info' | 'warn' | 'bad'; text: string; link: string | null; top?: boolean; overdue?: boolean; country?: string }
 export interface Home { month: MonthInsight; next_dues: Commitment[]; lookahead: Lookahead; review_count: number; alerts: Alert[];
-  countries?: { country: 'SA' | 'IN'; due: Money; cash: Money; short: Money; move: Money }[] } // per country, in its own currency: cash against the next 30 days
+  countries?: { country: 'SA' | 'IN'; due: Money; cash: Money; short: Money; move: Money; expected_in?: Money; net?: Money }[] } // per country, in its own currency: cash against the next 30 days
 export interface Statement { id: string; account_id: string; file_name: string; period_from: string; period_to: string; rows: number; imported_at: string }
 export interface Items<T> { items: T[] }
 
@@ -182,7 +182,8 @@ export interface NetWorth { currency: Currency; fx: { SAR_INR: number; at: strin
 export interface PlanLine { kind: 'commitment' | 'emi' | 'bnpl' | 'card' | 'revolving' | 'person' | 'fund'; name: string; amount: Money; base: Money; day: string | null; country: string;
   account_id: string | null; account_name: string | null; paid: boolean; counted: boolean; link: string; note?: string | null; overdue?: boolean; ref?: string | null }
 export interface PlanMonth { month: string; income: Money; out: Money; surplus: Money; short: Money | null; lines: PlanLine[]; revolving?: Money;
-  by_currency?: { currency: Currency; income: Money; out: Money; revolving: Money; left: Money }[]; // each currency on its own, never added
+  in?: Money; net?: Money; expected_in?: { kind: 'claim' | 'person'; name: string; amount: Money; base: Money; day: string; link: string }[]; // salary + claims + people paying back
+  by_currency?: { currency: Currency; income: Money; in?: Money; out: Money; revolving: Money; left: Money; net?: Money }[]; // each currency on its own, never added
   pay_from: { account_id: string; account_name: string; currency: Currency; total: Money; items: { name: string; amount: Money; day: string | null }[] }[];
   move_to_india: { amount: Money; inr: Money; by: string | null; from: string | null; to: string | null } | null; india: { due: Money; cash: Money } }
 export interface BurdenItem { category: string; base: Money; countries: { country: string; amount: Money; base: Money }[] }

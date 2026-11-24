@@ -298,9 +298,12 @@ def _plan_month(ctx, m, look, india_cash, people):
             'total': _M(sum(x['amount']['minor'] for x in xs if x['amount']['currency'] == xs[0]['amount']['currency']), xs[0]['amount']['currency']),
             'items': [{'name': x['name'], 'amount': x['amount'], 'day': x['day']} for x in xs]}
            for aid, xs in sorted(by_account.items(), key=lambda kv: min(x['day'] or '9999' for x in kv[1]))]
-    return {'month': m, 'income': look['income'], 'out': _M(out, base), 'surplus': _M(surplus, base), 'short': _M(-surplus, base) if surplus < 0 else None,
+    ins = [{'kind': x['kind'], 'name': x['name'], 'amount': _M(x['minor'], x['currency']), 'base': _M(_conv(ctx, x['minor'], x['currency']), base),
+            'day': x['day'], 'link': x['link']} for x in expected_in(ctx) if x['month'] == m]
+    inn = look['income']['minor'] + sum(x['base']['minor'] for x in ins)
+    return {'month': m, 'income': look['income'], 'expected_in': ins, 'in': _M(inn, base), 'net': _M(inn - out, base), 'out': _M(out, base), 'surplus': _M(surplus, base), 'short': _M(-surplus, base) if surplus < 0 else None,
             'lines': lines, 'pay_from': pay, 'move_to_india': move, 'revolving': _M(sum(x['base']['minor'] for x in lines if x['kind'] == 'revolving'), base),
-            'india': {'due': _M(inr_due, 'INR'), 'cash': _M(india_cash, 'INR')}, 'by_currency': _plan_by_ccy(ctx, m, look['income'], lines)}
+            'india': {'due': _M(inr_due, 'INR'), 'cash': _M(india_cash, 'INR')}, 'by_currency': _plan_by_ccy(ctx, m, look['income'], lines, ins)}
 
 
 def _income_by_ccy(ctx, m, income):
@@ -321,15 +324,45 @@ def _income_by_ccy(ctx, m, income):
     return out
 
 
-def _plan_by_ccy(ctx, m, income, lines):
-    """The month per currency, never added: income, counted dues, revolving debt and what is left (negative = short in
-    that currency; India's dues are usually met by moving money from Saudi)."""
+def _plan_by_ccy(ctx, m, income, lines, ins=()):
+    """The month per currency, never added: income (salary), in (salary + claims + people paying back), counted dues,
+    revolving debt, left = salary − dues (negative = short in that currency; India's dues are usually met by moving money
+    from Saudi) and net = in − out."""
     inc = _income_by_ccy(ctx, m, income)
+    more = defaultdict(int)
+    for x in ins:
+        more[x['amount']['currency']] += x['amount']['minor']
     out = []
-    for c in sorted(set(inc) | {x['amount']['currency'] for x in lines if x['counted'] or x['kind'] == 'revolving'}, key=insights.ccy_key):
+    for c in sorted(set(inc) | set(more) | {x['amount']['currency'] for x in lines if x['counted'] or x['kind'] == 'revolving'}, key=insights.ccy_key):
         due = sum(x['amount']['minor'] for x in lines if x['counted'] and x['amount']['currency'] == c)
         rev = sum(x['amount']['minor'] for x in lines if x['kind'] == 'revolving' and x['amount']['currency'] == c)
-        out.append({'currency': c, 'income': _M(inc.get(c, 0), c), 'out': _M(due, c), 'revolving': _M(rev, c), 'left': _M(inc.get(c, 0) - due, c)})
+        inn = inc.get(c, 0) + more[c]
+        out.append({'currency': c, 'income': _M(inc.get(c, 0), c), 'in': _M(inn, c), 'out': _M(due, c), 'revolving': _M(rev, c),
+                    'left': _M(inc.get(c, 0) - due, c), 'net': _M(inn - due, c)})
+    return out
+
+
+def expected_in(ctx):
+    """Money expected in besides salary: claims submitted and not yet paid (submitted + 30 days) and people who owe you
+    once a pay-back date is set. Each lands in its month, or this one when the day is past."""
+    if 'expected_in' in ctx:
+        return ctx['expected_in']
+    today, out = ctx['today'], []
+    for c in plan.claim_rows(ctx):
+        left = c['expected']['minor'] - c['received']['minor']
+        if c['status'] in ('submitted', 'partly') and c['submitted_on'] and left > 0:
+            day = (date.fromisoformat(c['submitted_on'][:10]) + timedelta(days=30)).isoformat()
+            out.append({'kind': 'claim', 'name': f"Claim: {c['name']}", 'minor': left, 'currency': c['expected']['currency'], 'day': day,
+                        'link': f"/plan/claims/{c['id']}"})
+    names = insights.person_names(ctx)
+    for key, curs in households.lending(ctx['hh']).items():
+        for x in curs.values():
+            if x['open']['minor'] > 0 and x['remind_on']:
+                out.append({'kind': 'person', 'name': f"{names.get(key, 'Someone')} pays back", 'minor': x['open']['minor'],
+                            'currency': x['open']['currency'], 'day': x['remind_on'][:10], 'link': f"/people/{key[0]}/{key[1]}"})
+    for x in out:
+        x['month'] = max(x['day'][:7], today[:7])
+    ctx['expected_in'] = out
     return out
 
 
@@ -364,11 +397,17 @@ def cash_vs_due(ctx, days=30):
             c = country_of(a['country'], a['currency'])
             if c in COUNTRY_CUR:
                 cash[c] += round(_conv(ctx, a['balance']['minor'], a['currency'], COUNTRY_CUR[c]))
+    coming = defaultdict(int)  # claims and people paying back in the window; `short` stays cash-only, net counts them
+    for x in expected_in(ctx):
+        c = country_of('', x['currency'])
+        if c in COUNTRY_CUR and max(x['day'], today) <= end:
+            coming[c] += round(_conv(ctx, x['minor'], x['currency'], COUNTRY_CUR[c]))
     out = []
     for c in ('SA', 'IN'):
         cur, gap = COUNTRY_CUR[c], due[c] - cash[c]
         move = math.ceil(_conv(ctx, gap, cur, ctx['cur']) / 100_00) * 100_00 if gap > 0 else 0
-        out.append({'country': c, 'due': _M(due[c], cur), 'cash': _M(cash[c], cur), 'short': _M(max(0, gap), cur), 'move': _M(move, ctx['cur'])})
+        out.append({'country': c, 'due': _M(due[c], cur), 'cash': _M(cash[c], cur), 'short': _M(max(0, gap), cur), 'move': _M(move, ctx['cur']),
+                    'expected_in': _M(coming[c], cur), 'net': _M(cash[c] + coming[c] - due[c], cur)})
     return out
 
 

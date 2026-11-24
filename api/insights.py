@@ -478,12 +478,19 @@ def lookahead(ctx, n=12, dues=False):
     return out
 
 
+def person_names(ctx):
+    """{(kind, id): name} for members and contacts (cached per request)."""
+    if 'person_names' not in ctx:
+        ctx['person_names'] = {(k, r['id']): r['name'] for k, q in (('member', 'SELECT id, display_name AS name FROM members WHERE household_id = :hid'),
+                                                                   ('contact', 'SELECT id, name FROM contacts WHERE household_id = :hid')) for r in ctx['hh'].run(q)}
+    return ctx['person_names']
+
+
 def _people_in(ctx, out):
     """Open lending balances: each with a reminder date lands in that month (or this one, when overdue) as money in (+)
     or out (-) and moves its free money; the rest are listed in people_open, with no month to count them in."""
     from api import households
-    names = {(k, r['id']): r['name'] for k, q in (('member', 'SELECT id, display_name AS name FROM members WHERE household_id = :hid'),
-                                                    ('contact', 'SELECT id, name FROM contacts WHERE household_id = :hid')) for r in ctx['hh'].run(q)}
+    names = person_names(ctx)
     by_month, out['people_open'] = defaultdict(int), []
     for key, curs in households.lending(ctx['hh']).items():
         for x in curs.values():

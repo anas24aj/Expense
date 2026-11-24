@@ -124,6 +124,7 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
               <div className="stat"><span className="k">Cash now</span><span className="v"><Money m={cash.cash} compact /></span></div>
               <div className="stat"><span className="k">Due in 30 days</span><span className="v"><Money m={cash.due} compact /></span></div>
             </div>}
+            {cash?.expected_in?.minor ? <span className="caption">Expected in 30 days <span className="pos"><Money m={cash.expected_in} compact /></span>{cash.net ? <> · net <Money m={cash.net} compact /></> : null}</span> : null}
             <div className="between" style={{ marginTop: 8 }}>
               {cash && (cash.short.minor ? <span className="badge red">Short <Money m={cash.short} compact /></span> : <span className="badge green"><Icon name="check" size={12} />Covered</span>)}
               {spent && <span className="caption">Spent this month <Money m={spent} compact /></span>}
@@ -169,9 +170,9 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
               <span className="caption"><b>{i ? 'Next month' : 'This month'}</b> · {monthLabel(pm.month)}</span>
               {pm.by_currency?.length ? pm.by_currency.map(c => (
                 <div key={c.currency} className="stack-sm">
-                  <span className="caption">{CCY_FLAG[c.currency] || c.currency} In <span className="pos"><Money m={c.income} compact /></span> · Due <Money m={c.out} compact /></span>
+                  <span className="caption">{CCY_FLAG[c.currency] || c.currency} In <span className="pos"><Money m={c.in ?? c.income} compact /></span> · Out <Money m={c.out} compact /></span>
                   {!i && c.revolving.minor > 0 ? <span className="footnote neg">+ revolving debt <Money m={c.revolving} compact /> (costs interest)</span> : null}
-                  <b className={`num ${c.left.minor < 0 ? 'neg' : 'pos'}`} style={{ fontSize: 18 }}>{c.left.minor < 0 ? <>Short <Money m={{ ...c.left, minor: -c.left.minor }} compact /></> : <>+<Money m={c.left} compact /></>}</b>
+                  {(n => <b className={`num ${n.minor < 0 ? 'neg' : 'pos'}`} style={{ fontSize: 18 }}>{n.minor < 0 ? <>Short <Money m={{ ...n, minor: -n.minor }} compact /></> : <>Net +<Money m={n} compact /></>}</b>)(c.net ?? c.left)}
                 </div>
               )) : <>
                 <span className="caption">In <span className="pos"><Money m={pm.income} compact /></span></span>
@@ -181,7 +182,7 @@ function HomeBody({ h, n, setup, payday, trip, hasAccounts, payoff, plan }: { h:
             </Link>
           ))}
         </div> : null}
-        {plan ? <p className="footnote" style={{ marginTop: 6 }}>Due: bills, EMIs, card statements · India is usually paid by moving money from Saudi</p> : <p className="caption">{m.income.minor ? <>Free this month <Money m={m.free} /></> : 'Set your salary to see what’s free'}</p>}
+        {plan ? <p className="footnote" style={{ marginTop: 6 }}>In: salary, claims (30 days after submitting), people with a pay-back date · Out: bills, EMIs, card statements · India is usually paid by moving money from Saudi</p> : <p className="caption">{m.income.minor ? <>Free this month <Money m={m.free} /></> : 'Set your salary to see what’s free'}</p>}
       </section>
 
       {payoff && payoff.debts.length > 0 && (

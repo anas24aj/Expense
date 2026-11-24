@@ -185,5 +185,33 @@ class MoneyModelTest(test_v3_plan.PlanTest):
                                                                  'next_due': self.today, 'evidence_txn_ids': 'nope'})[0], 400)
 
 
+    def test_expected_money(self):
+        """Expected in = salary + claims (submitted + 30 days) + people who owe you once a pay-back date is set; net = in − out,
+        per month and per currency, in the plan and in cash vs due."""
+        from datetime import date, timedelta
+        hotel = self.txn(400_00, 'debit', 'HILTON JEDDAH', self.day(10))
+        claim = self.ok('POST', '/claims', {'name': 'Jeddah trip', 'payer': 'Employer', 'txn_ids': [hotel], 'submitted_on': self.day(10)})
+        lend = lambda k, who: self.ok('PATCH', f'/transactions/{self.txn(k, "debit", "Transfer", self.day(5))}',
+                                      {'purpose': 'lend', 'person': {'kind': 'contact', 'id': who}})
+        lend(300_00, self.ali)
+        lend(200_00, self.omar)  # no pay-back date: not expected
+        due = (date.fromisoformat(self.today) + timedelta(days=12)).isoformat()
+        self.ok('PUT', f'/people/contact/{self.ali}/remind', {'currency': 'SAR', 'on': due})
+        months = self.ok('GET', '/insights/plan')['months']
+        got = sorted((x['kind'], x['amount']['minor'], x['day'], pm['month']) for pm in months for x in pm['expected_in'])
+        cday = (date.fromisoformat(self.day(10)) + timedelta(days=30)).isoformat()
+        self.assertEqual(got, sorted([('claim', 400_00, cday, cday[:7]), ('person', 300_00, due, due[:7])]))
+        self.assertEqual(claim['status'], 'submitted')
+        for pm in months:
+            extra = sum(x['base']['minor'] for x in pm['expected_in'])
+            self.assertEqual((pm['in']['minor'], pm['net']['minor']), (pm['income']['minor'] + extra, pm['income']['minor'] + extra - pm['out']['minor']))
+            sar = next((c for c in pm['by_currency'] if c['currency'] == 'SAR'), None) or {'net': M(0), 'in': M(0), 'out': M(0), 'income': M(0)}
+            self.assertEqual(sar['net']['minor'], sar['in']['minor'] - sar['out']['minor'])
+            self.assertEqual(sar['in']['minor'] - sar['income']['minor'], sum(x['amount']['minor'] for x in pm['expected_in']))
+        sa = next(c for c in self.ok('GET', '/insights/home')['countries'] if c['country'] == 'SA')
+        self.assertEqual(sa['expected_in']['minor'], 300_00 + (400_00 if cday <= (date.fromisoformat(self.today) + timedelta(days=30)).isoformat() else 0))
+        self.assertEqual(sa['net']['minor'], sa['cash']['minor'] + sa['expected_in']['minor'] - sa['due']['minor'])
+
+
 for _name in [k for k in vars(test_v3_plan.PlanTest) if k.startswith('test_')]:  # the harness only
     setattr(MoneyModelTest, _name, None)
