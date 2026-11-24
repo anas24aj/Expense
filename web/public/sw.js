@@ -1,5 +1,5 @@
 // Offline shell only. Never caches /api or /mcp: household money data stays live and off the device cache.
-const SHELL = 'ledger-shell-v4';
+const SHELL = 'ledger-shell-v5';  // bump when /logos change: they are cached as immutable
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(SHELL).then(c => c.addAll(['/', '/manifest.webmanifest', '/icon.svg', '/icon-192.png', '/apple-touch-icon.png'])));
   self.skipWaiting();
