@@ -136,19 +136,27 @@ const DOMAINS: [RegExp, string][] = [
   [/canara/i, 'canarabank.com'], [/federal/i, 'federalbank.co.in'], [/sbi ?card/i, 'sbicard.com'], [/\bsbi\b|state bank/i, 'sbi.co.in'], [/axis/i, 'axisbank.com'],
   [/tiqmo/i, 'tiqmo.com'], [/one ?card/i, 'getonecard.app'], [/nissan|patrol/i, 'nissan-global.com'], [/shriram/i, 'shriramproperties.com'],
 ];
-export function logoOf(name?: string | null) {
+function domainOf(name?: string | null) {
   const d = name && DOMAINS.find(([rx]) => rx.test(name));
-  return d ? `/api/logo/${d[1]}` : undefined;
+  return d ? d[1] : undefined;
+}
+/** Static file shipped in public/logos (scripts/fetch_logos.py); BrandTile falls back to /api/logo/<domain>, then the monogram. */
+export function logoOf(name?: string | null) {
+  const d = domainOf(name);
+  return d ? `/logos/${d}.png` : undefined;
 }
 /** A brand tile: the real logo when it loads, its monogram underneath otherwise. */
 export function BrandTile({ name, size }: { name: string; size?: number }) {
-  const b = brandOf(name), logo = logoOf(name);
+  const b = brandOf(name), logo = logoOf(name), dom = domainOf(name);
   const [label, bg, fg] = b ? [b[1], b[2], b[3]] : [name.slice(0, 1).toUpperCase(), '#8e8e93', '#fff'];
   const box = size ? { width: size, height: size, borderRadius: size * .26 } : {};
   return (
     <span className="icon-tile brand-tile" aria-hidden style={{ background: bg, color: fg, fontSize: label.length > 2 ? 10 : 17, position: 'relative', overflow: 'hidden', ...box }}>
       {label}
-      {logo && <img src={logo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => { e.currentTarget.style.display = 'none'; }}
+      {logo && <img src={logo} alt="" loading="lazy" referrerPolicy="no-referrer" onError={e => {
+        const el = e.currentTarget;
+        if (el.dataset.fb || !dom) el.style.display = 'none'; else { el.dataset.fb = '1'; el.src = `/api/logo/${dom}`; }
+      }}
         style={{ position: 'absolute', inset: 0, width: '100%', height: '100%', objectFit: 'contain', background: '#fff', padding: '14%' }} />}
     </span>
   );

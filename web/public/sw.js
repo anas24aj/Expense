@@ -11,7 +11,7 @@ self.addEventListener('fetch', e => {
   const req = e.request, url = new URL(req.url);
   if (req.method !== 'GET' || url.origin !== location.origin || /^\/(api|mcp)(\/|$)/.test(url.pathname)) return;
   const put = res => { if (res.ok) { const c = res.clone(); caches.open(SHELL).then(s => s.put(req, c)); } return res; };
-  if (url.pathname.startsWith('/assets/')) e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(put)));  // hashed, immutable
+  if (/^\/(assets|logos)\//.test(url.pathname)) e.respondWith(caches.match(req).then(hit => hit || fetch(req).then(put)));  // hashed, immutable
   else if (req.mode === 'navigate') e.respondWith(fetch(req).then(put).catch(() => caches.match('/')));
   else e.respondWith(fetch(req).then(put).catch(() => caches.match(req)));
 });
