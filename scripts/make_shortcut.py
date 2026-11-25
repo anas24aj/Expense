@@ -56,7 +56,7 @@ def shortcut():
         action('getvalueforkey', url, WFInput=attach(var(parsed, 'Dictionary')), WFDictionaryKey='url'),
         action('getvalueforkey', key, WFInput=attach(var(parsed, 'Dictionary')), WFDictionaryKey='key'),
         action('format.date', day, WFDateFormatStyle='ISO 8601', WFISO8601IncludeTime=True,
-               WFDate=attach({'Type': 'CurrentDate'})),
+               WFDate=text(OBJ, {'Type': 'CurrentDate'})),  # a bare attachment imports as an empty Date field on iOS
         action('downloadurl', None, WFURL=text(OBJ, var(url, 'Dictionary Value')), WFHTTPMethod='POST', ShowHeaders=True,
                WFHTTPHeaders=fields(Authorization=text('Bearer ' + OBJ, var(key, 'Dictionary Value'))),
                WFHTTPBodyType='JSON',

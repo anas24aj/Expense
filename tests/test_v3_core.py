@@ -394,6 +394,13 @@ class IngestTest(Base):
         self.assertEqual(parse['OutputUUID'], first['WFWorkflowActionParameters']['UUID'])  # the dictionary is read from that text
         ids = [a['WFWorkflowActionIdentifier'].rsplit('.', 1)[-1] for a in d['WFWorkflowActions']]
         self.assertFalse({'save', 'open', 'exit', 'conditional'} & set(ids))
+        acts = {a['WFWorkflowActionParameters'].get('WFDictionaryKey'): a['WFWorkflowActionParameters'].get('UUID') for a in d['WFWorkflowActions']}
+        token = lambda p: next(iter(p['Value']['attachmentsByRange'].values()))
+        self.assertEqual(token(post['WFURL'])['OutputUUID'], acts['url'])  # the URL is the url value, not the key
+        auth = post['WFHTTPHeaders']['Value']['WFDictionaryFieldValueItems'][0]['WFValue']
+        self.assertEqual(token(auth)['OutputUUID'], acts['key'])
+        date = next(a for a in d['WFWorkflowActions'] if a['WFWorkflowActionIdentifier'].endswith('format.date'))['WFWorkflowActionParameters']['WFDate']
+        self.assertEqual((date['WFSerializationType'], token(date)['Type']), ('WFTextTokenString', 'CurrentDate'))  # iOS drops a bare attachment here
         made = self.c.ok('POST', '/api/devices', {'name': 'iPhone', 'platform': 'iphone'})
         self.assertNotIn('connect_url', made)
         self.assertEqual(set(json.loads(made['setup'])), {'url', 'key'})  # what the app copies for the paste
