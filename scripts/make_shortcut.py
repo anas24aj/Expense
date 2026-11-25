@@ -1,12 +1,12 @@
 """Write the unsigned iOS Shortcut "Ledger SMS" (a binary plist) to the path given, default ledger-sms.unsigned.shortcut.
 
-It holds no key and asks nothing on install, so one signed file serves every phone. "Connect this iPhone" (More →
-Phones) runs it with the setup {"url": ..., "key": ...} as text input (shortcuts://run-shortcut?name=Ledger%20SMS&input=text&text=...):
-it saves that to Shortcuts/ledger.json in iCloud Drive and stops. Every other run, from a Messages automation
-("Message Contains" SAR / INR / Rs, Run Immediately) with the message as input, reads ledger.json and POSTs
-{sender, body, received_at: ISO} with "Authorization: Bearer <key>" to its url (/api/ingest/sms/batch).
-The file must be named "Ledger SMS" on the phone (api/households.py SHORTCUT_NAME). Sign it on a Mac with
-scripts/sign_shortcut.sh, which also runs this.
+It holds no key, so one signed file serves every phone. When it is added, iOS asks its one import question: the setup
+{"url": ..., "key": ...}, which More → Phones copies to the clipboard just before it opens this file, so the user taps
+the field, Paste, Add Shortcut. The setup lives inside the installed shortcut: no iCloud Drive file to save or read
+back, no file-access prompt that would stop a "Run Immediately" automation, and the shortcut's name doesn't matter.
+Every run, from a Messages automation ("Message Contains" SAR / INR / Rs, Run Immediately) with the message as input,
+POSTs {sender, body, received_at: ISO} with "Authorization: Bearer <key>" to its url (/api/ingest/sms/batch).
+Sign it on a Mac with scripts/sign_shortcut.sh, which also runs this.
 """
 import plistlib
 import sys
@@ -43,25 +43,16 @@ def action(ident, uid=None, **params):
     return {'WFWorkflowActionIdentifier': 'is.workflow.actions.' + ident, 'WFWorkflowActionParameters': params}
 
 
-SETUP_FILE = 'ledger.json'
+SETUP_QUESTION = 'Paste your Ledger setup (Ledger copied it for you): tap here, then Paste'
 
 
 def shortcut():
-    group, setup, parsed, url, key, day = (str(uuid.uuid4()).upper() for _ in range(6))
+    setup, parsed, url, key, day = (str(uuid.uuid4()).upper() for _ in range(5))
     message = {'Type': 'ExtensionInput'}
     sender = {'Type': 'ExtensionInput', 'Aggrandizements': [{'Type': 'WFPropertyVariableAggrandizement', 'PropertyName': 'Sender'}]}
     actions = [
-        # the setup from "Connect this iPhone": keep it and stop (a bank SMS never holds '"key":')
-        action('conditional', None, GroupingIdentifier=group, WFControlFlowMode=0, WFCondition=99,  # 99: contains
-               WFInput={'Type': 'Variable', 'Variable': attach(message)}, WFConditionalActionString='"key":'),
-        action('documentpicker.save', None, WFInput=attach(message), WFAskWhereToSave=False, WFFileDestinationPath=SETUP_FILE,
-               WFSaveFileOverwrite=True),
-        action('alert', None, WFAlertActionTitle='Connected', WFAlertActionMessage='Bank SMS on this iPhone now go to Ledger.',
-               WFAlertActionCancelButtonShown=False),
-        action('exit'),
-        action('conditional', None, GroupingIdentifier=group, WFControlFlowMode=2),
-        action('documentpicker.open', setup, WFGetFilePath=SETUP_FILE, WFShowFilePicker=False, WFFileErrorIfNotFound=True),
-        action('detect.dictionary', parsed, WFInput=attach(var(setup, 'File'))),
+        action('gettext', setup, WFTextActionText=''),  # filled by the import question below when the shortcut is added
+        action('detect.dictionary', parsed, WFInput=attach(var(setup, 'Text'))),
         action('getvalueforkey', url, WFInput=attach(var(parsed, 'Dictionary')), WFDictionaryKey='url'),
         action('getvalueforkey', key, WFInput=attach(var(parsed, 'Dictionary')), WFDictionaryKey='key'),
         action('format.date', day, WFDateFormatStyle='ISO 8601', WFISO8601IncludeTime=True,
@@ -73,7 +64,8 @@ def shortcut():
     ]
     return {
         'WFWorkflowActions': actions,
-        'WFWorkflowImportQuestions': [],
+        'WFWorkflowImportQuestions': [{'ActionIndex': 0, 'Category': 'Parameter', 'ParameterKey': 'WFTextActionText',
+                                       'DefaultValue': '', 'Text': SETUP_QUESTION}],
         'WFWorkflowInputContentItemClasses': ['WFStringContentItem', 'WFGenericFileContentItem'],
         'WFWorkflowHasShortcutInputVariables': True,
         'WFWorkflowIcon': {'WFWorkflowIconStartColor': 4282601983, 'WFWorkflowIconGlyphNumber': 59511},

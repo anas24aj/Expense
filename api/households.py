@@ -7,7 +7,6 @@ import re
 import secrets
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from api import auth, emailer, valid
@@ -515,8 +514,7 @@ def shared_with_me(req):
     return {'items': items}
 
 
-SHORTCUT_NAME = 'Ledger SMS'
-SHORTCUT_FILE = 'ledger-sms.shortcut'  # no space: Vercel's function never served "Ledger SMS.shortcut"; app.py names the download  # the name scripts/make_shortcut.py's shortcut has on the phone (its file name)
+SHORTCUT_FILE = 'ledger-sms.shortcut'  # no space: Vercel's function never served "Ledger SMS.shortcut"; app.py names the download
 
 
 def shortcut_url():
@@ -539,9 +537,8 @@ def add_device(req):
                       key_hash=auth.sha(key), created_at=now(), last_seen='')
     url = auth.base_url(req) + '/api/ingest/sms/batch'  # phones post {messages: [...]} here with the key
     setup = json.dumps({'url': url, 'key': key})
-    return 201, {'device': device_view(req.hh.get('devices', d['id'])), 'key': key, 'sms_url': url, 'setup': setup, 'shortcut_url': shortcut_url(),
-                 # tap 2 on an iPhone with the shortcut installed: it saves this setup for itself
-                 'connect_url': f'shortcuts://run-shortcut?name={quote(SHORTCUT_NAME)}&input=text&text={quote(setup)}'}
+    # iPhone: the app copies `setup` and opens shortcut_url; the Shortcut's import question takes the paste
+    return 201, {'device': device_view(req.hh.get('devices', d['id'])), 'key': key, 'sms_url': url, 'setup': setup, 'shortcut_url': shortcut_url()}
 
 
 @route('DELETE', '/api/devices/{id}')

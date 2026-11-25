@@ -841,11 +841,16 @@ export function DevicesPage() {
     setMade(r);
     copy(r.setup, toast, 'Setup copied');
   };
-  // tap 2: a new key, handed straight to the installed Shortcut, which saves it
-  const connect = async () => {
-    const r = await add.mutateAsync({ name: 'iPhone', platform: 'iphone' });
+  // one tap: a new key, its setup on the clipboard, then the Shortcut opens; its import question takes the paste
+  const install = async () => {
+    const req = add.mutateAsync({ name: 'iPhone', platform: 'iphone' });
+    // the write starts inside the tap (Safari needs that) and resolves once the key exists
+    const copied = navigator.clipboard.write([new ClipboardItem({ 'text/plain': req.then(r => new Blob([r.setup], { type: 'text/plain' })) })])
+      .then(() => true, () => false);
+    const r = await req;
     setMade(r);
-    window.location.href = r.connect_url;
+    if (await copied) window.location.href = r.shortcut_url || shortcut!;
+    else toast('Tap “Copy setup”, then “Install Shortcut”');
   };
   return (
     <Page title="Phones" back="/more" subtitle="Bank SMS go straight in. Each phone gets its own key.">
@@ -853,13 +858,15 @@ export function DevicesPage() {
       {platform === 'iphone' && shortcut ? (
         <div className="glass card stack">
           <div className="steps">
-            <div className="step"><span className="n">1</span><div><b>Install the Shortcut</b><p className="caption">Once per iPhone. Tap <b>Add Shortcut</b> when iOS asks.</p></div></div>
-            <div className="step"><span className="n">2</span><div><b>Connect this iPhone</b><p className="caption">Makes this phone’s key and hands it to the Shortcut. It says <b>Connected</b>.</p></div></div>
-            <div className="step"><span className="n">3</span><div><b>Add the automation</b><p className="caption">Shortcuts → Automation → <b>+</b> → <b>Message</b> → <b>Message Contains</b> <i>SAR</i> → <b>Run Immediately</b> → Next → <b>Ledger SMS</b>. Repeat for <i>INR</i> and <i>Rs</i>. Test by texting yourself “SAR 1.00 test”.</p></div></div>
+            <div className="step"><span className="n">1</span><div><b>Install and connect</b><p className="caption">On this iPhone, tap the button. When iOS shows the Shortcut, tap the setup field → <b>Paste</b> → <b>Add Shortcut</b>. Your key is now inside it. (Had an older Ledger SMS? Choose <b>Replace</b>.)</p></div></div>
+            <div className="step"><span className="n">2</span><div><b>Add the automation</b><p className="caption">Apple makes you add this one yourself. Shortcuts → Automation → <b>+</b> → <b>Message</b> → Message Contains <b>SAR</b> → <b>Run Immediately</b> (Notify When Run off) → Next → <b>Ledger SMS</b>. Do the same for <b>INR</b> and <b>Rs</b>. Test by texting yourself “SAR 1.00 test”: it shows under Recent deliveries.</p></div></div>
           </div>
-          <a className="btn block secondary" href={shortcut}><Icon name="download" />1. Install Shortcut</a>
-          <button className="btn block" onClick={connect} disabled={add.isPending}><Icon name="phone" />2. Connect this iPhone</button>
-          {made && <p className="footnote">Nothing opened? Open this page on the iPhone itself, after step 1.</p>}
+          <button className="btn block" onClick={install} disabled={add.isPending}><Icon name="download" />Install and connect this iPhone</button>
+          {made && <>
+            <button className="btn block secondary" onClick={() => copy(made.setup, toast, 'Setup copied')}><Icon name="copy" />Copy setup</button>
+            <a className="btn block secondary" href={shortcut}><Icon name="download" />Install Shortcut</a>
+            <p className="footnote">Didn’t open? Tap <b>Copy setup</b>, then <b>Install Shortcut</b>, and paste when iOS asks.</p>
+          </>}
         </div>
       ) : platform === 'iphone' ? (
         <div className="glass card stack">

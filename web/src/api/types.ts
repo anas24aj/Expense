@@ -17,7 +17,7 @@ export interface Person {
   count_in_dues?: boolean; // what you owe them counts in this month's dues (off: no rush)
 }
 export interface Device { id: string; name: string; platform: 'iphone' | 'android' | 'other'; member_id: string; created_at: string; last_seen: string | null }
-export interface DeviceCreated { device: Device; key: string; sms_url: string; setup: string; shortcut_url: string | null; connect_url: string }
+export interface DeviceCreated { device: Device; key: string; sms_url: string; setup: string; shortcut_url: string | null }
 
 export type AccountKind = 'bank' | 'wallet' | 'credit_card' | 'debit_card' | 'bnpl' | 'loan' | 'cash' | 'investment';
 export interface Account {

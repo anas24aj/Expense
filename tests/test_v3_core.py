@@ -10,7 +10,6 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
@@ -386,14 +385,18 @@ class IngestTest(Base):
         self.assertEqual((post['WFHTTPMethod'], post['WFHTTPBodyType']), ('POST', 'JSON'))
         keys = [i['WFKey']['Value']['string'] for i in post['WFJSONValues']['Value']['WFDictionaryFieldValueItems']]
         self.assertEqual(keys, ['sender', 'body', 'received_at'])
-        self.assertEqual(d['WFWorkflowImportQuestions'], [])  # one file for every phone: the key arrives via connect_url
+        # the setup is asked for when the shortcut is added: no file to save or read back, so its name doesn't matter
+        [q] = d['WFWorkflowImportQuestions']
+        first = d['WFWorkflowActions'][q['ActionIndex']]
+        self.assertEqual((first['WFWorkflowActionIdentifier'], q['ParameterKey'], q['Category']), ('is.workflow.actions.gettext', 'WFTextActionText', 'Parameter'))
+        self.assertIn(q['ParameterKey'], first['WFWorkflowActionParameters'])
+        parse = d['WFWorkflowActions'][1]['WFWorkflowActionParameters']['WFInput']['Value']
+        self.assertEqual(parse['OutputUUID'], first['WFWorkflowActionParameters']['UUID'])  # the dictionary is read from that text
         ids = [a['WFWorkflowActionIdentifier'].rsplit('.', 1)[-1] for a in d['WFWorkflowActions']]
-        self.assertEqual(ids[:5], ['conditional', 'save', 'alert', 'exit', 'conditional'])  # setup in → saved, stop
-        self.assertEqual(d['WFWorkflowActions'][0]['WFWorkflowActionParameters']['WFConditionalActionString'], '"key":')
-        link = urlparse(self.c.ok('POST', '/api/devices', {'name': 'iPhone', 'platform': 'iphone'})['connect_url'])
-        q = parse_qs(link.query)
-        self.assertEqual((link.scheme, link.netloc, q['name'], q['input']), ('shortcuts', 'run-shortcut', ['Ledger SMS'], ['text']))
-        self.assertEqual(set(json.loads(q['text'][0])), {'url', 'key'})
+        self.assertFalse({'save', 'open', 'exit', 'conditional'} & set(ids))
+        made = self.c.ok('POST', '/api/devices', {'name': 'iPhone', 'platform': 'iphone'})
+        self.assertNotIn('connect_url', made)
+        self.assertEqual(set(json.loads(made['setup'])), {'url', 'key'})  # what the app copies for the paste
 
 
 class LedgerTest(Base):
