@@ -32,7 +32,7 @@ EOF
   done
   # /var/lib/expense is the service's StateDirectory (its only writable place under ProtectSystem=strict)
   rsync -a --rsync-path="sudo mkdir -p /var/lib/expense/shortcuts && sudo rsync" "$tmp/out/" "$host:/var/lib/expense/shortcuts/"
-  ssh "$host" 'sudo chown -R expense:expense /var/lib/expense/shortcuts && sudo chmod 700 /var/lib/expense/shortcuts && sudo chmod 600 /var/lib/expense/shortcuts/* && echo "slots in stock: $(sudo ls /var/lib/expense/shortcuts | grep -c "\.shortcut$")"'
+  ssh "$host" 'sudo chown -R expense:expense /var/lib/expense/shortcuts && sudo chmod -R u=rwX,go= /var/lib/expense/shortcuts && echo "slots in stock: $(sudo ls /var/lib/expense/shortcuts | grep -c "\.shortcut$")"'
   exit 0
 fi
 
