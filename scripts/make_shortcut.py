@@ -1,8 +1,12 @@
 """Write the unsigned iOS Shortcut "Ledger SMS" (a binary plist) to the path given, default ledger-sms.unsigned.shortcut.
 
-It holds no key, so one signed file serves every phone. When it is added, iOS asks its one import question: the setup
-{"url": ..., "key": ...}, which More → Phones copies to the clipboard just before it opens this file, so the user taps
-the field, Paste, Add Shortcut. The setup lives inside the installed shortcut: no iCloud Drive file to save or read
+  make_shortcut.py OUT                      one file for every phone: iOS asks for the setup as its one import question
+  make_shortcut.py OUT --setup-from FILE    the setup {"url": ..., "key": ...} read from FILE is built in: no question
+
+Only a Mac can sign a Shortcut (scripts/sign_shortcut.sh), so the server can't make one per phone. Instead the Mac signs
+a stock of "slots", each with its own fresh key built in, and the API hands one out per "Install" tap (households.py).
+The generic file is the fallback when the stock runs out: More → Phones copies the setup, the user taps the field, Paste,
+Add Shortcut. The setup lives inside the installed shortcut: no iCloud Drive file to save or read
 back, no file-access prompt that would stop a "Run Immediately" automation, and the shortcut's name doesn't matter.
 Every run, from a Messages automation ("Message Contains" SAR / INR / Rs, Run Immediately) with the message as input,
 POSTs {sender, body, received_at: ISO} with "Authorization: Bearer <key>" to its url (/api/ingest/sms/batch).
@@ -46,12 +50,12 @@ def action(ident, uid=None, **params):
 SETUP_QUESTION = 'Paste your Ledger setup (Ledger copied it for you): tap here, then Paste'
 
 
-def shortcut():
+def shortcut(setup_text=None):
     setup, parsed, url, key, day = (str(uuid.uuid4()).upper() for _ in range(5))
     message = {'Type': 'ExtensionInput'}
     sender = {'Type': 'ExtensionInput', 'Aggrandizements': [{'Type': 'WFPropertyVariableAggrandizement', 'PropertyName': 'Sender'}]}
     actions = [
-        action('gettext', setup, WFTextActionText=''),  # filled by the import question below when the shortcut is added
+        action('gettext', setup, WFTextActionText=setup_text or ''),  # else filled by the import question when it is added
         action('detect.dictionary', parsed, WFInput=attach(var(setup, 'Text'))),
         action('getvalueforkey', url, WFInput=attach(var(parsed, 'Dictionary')), WFDictionaryKey='url'),
         action('getvalueforkey', key, WFInput=attach(var(parsed, 'Dictionary')), WFDictionaryKey='key'),
@@ -61,11 +65,12 @@ def shortcut():
                WFHTTPHeaders=fields(Authorization=text('Bearer ' + OBJ, var(key, 'Dictionary Value'))),
                WFHTTPBodyType='JSON',
                WFJSONValues=fields(sender=text(OBJ, sender), body=text(OBJ, message), received_at=text(OBJ, var(day, 'Formatted Date')))),
+        action('nothing'),  # end with no output, so nothing is shown and no app is opened: it just finishes in the background
     ]
     return {
         'WFWorkflowActions': actions,
-        'WFWorkflowImportQuestions': [{'ActionIndex': 0, 'Category': 'Parameter', 'ParameterKey': 'WFTextActionText',
-                                       'DefaultValue': '', 'Text': SETUP_QUESTION}],
+        'WFWorkflowImportQuestions': [] if setup_text else [{'ActionIndex': 0, 'Category': 'Parameter', 'ParameterKey': 'WFTextActionText',
+                                                             'DefaultValue': '', 'Text': SETUP_QUESTION}],
         'WFWorkflowInputContentItemClasses': ['WFStringContentItem', 'WFGenericFileContentItem'],
         'WFWorkflowHasShortcutInputVariables': True,
         'WFWorkflowIcon': {'WFWorkflowIconStartColor': 4282601983, 'WFWorkflowIconGlyphNumber': 59511},
@@ -78,7 +83,9 @@ def shortcut():
 
 
 if __name__ == '__main__':
-    out = sys.argv[1] if len(sys.argv) > 1 else 'ledger-sms.unsigned.shortcut'
+    args = sys.argv[1:]
+    out = args[0] if args else 'ledger-sms.unsigned.shortcut'
+    setup_text = open(args[2]).read().strip() if args[1:2] == ['--setup-from'] else None  # a file, so the key never sits in argv
     with open(out, 'wb') as f:
-        plistlib.dump(shortcut(), f, fmt=plistlib.FMT_BINARY)
+        plistlib.dump(shortcut(setup_text), f, fmt=plistlib.FMT_BINARY)
     print(out)

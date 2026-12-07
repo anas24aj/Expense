@@ -504,7 +504,7 @@ on('PATCH', '/contacts/{id}', (m, b) => { const c = contacts.find(x => x.id === 
 on('DELETE', '/contacts/{id}', m => { contacts.splice(contacts.findIndex(x => x.id === m[1]), 1); return { id: m[1], deleted: true }; });
 on('GET', '/people', () => ({ items: people() }));
 on('GET', '/shared', () => ({ items: [] }));
-on('GET', '/devices', () => ({ items: devices, shortcut_url: '' }));
+on('GET', '/devices', () => ({ items: devices, shortcut_url: '', install_url: '' }));
 on('POST', '/devices', (_m, b) => { const d: Device = { id: id(), name: b.name, platform: b.platform, member_id: 'm1', created_at: new Date().toISOString(), last_seen: null };
   devices.push(d); const key = 'dk_' + Math.random().toString(36).slice(2, 14) + Math.random().toString(36).slice(2, 14);
   const sms_url = location.origin + '/api/ingest/sms/batch';

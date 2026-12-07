@@ -1,12 +1,15 @@
 """Household, members, invites, contacts, people balances and phones (docs/brain/api-v3.md, "Household & people")."""
 import base64
 import hashlib
+import hmac
 import json
 import os
 import re
 import secrets
+import time
 from collections import defaultdict
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from api import auth, emailer, valid
@@ -522,10 +525,61 @@ def shortcut_url():
     return os.environ.get('SHORTCUT_URL', '') or ('/' + SHORTCUT_FILE if (DIST / SHORTCUT_FILE).is_file() else '')
 
 
+SLOTS = Path(os.environ.get('SHORTCUT_SLOTS', '/var/lib/expense/shortcuts'))  # signed on a Mac: scripts/sign_shortcut.sh slots
+TICKET_MINUTES = 15
+
+
+def _ticket(db, member_id, issued=None):
+    return auth.link_token(db, 'shortcut', f'{member_id}.{issued or int(time.time())}')
+
+
+def install_url(req):
+    """One tap installs a Shortcut with its key built in: a link to a signed slot, while the Mac-signed stock lasts.
+    The link carries a short ticket, not the cookie: from the Home Screen app iOS opens it in a Safari sheet, which has
+    its own cookies (and a Done button, unlike a download inside the app, which strands it)."""
+    if req.member['role'] == 'viewer' or not any(SLOTS.glob('*.shortcut')):
+        return ''
+    return '/api/shortcut/' + _ticket(req.db, req.member['id'])
+
+
 @route('GET', '/api/devices')
 def list_devices(req):
     return {'items': [device_view(d) for d in req.hh.run('SELECT * FROM devices WHERE household_id = :hid AND revoked_at IS NULL ORDER BY created_at')],
-            'shortcut_url': shortcut_url()}
+            'shortcut_url': shortcut_url(), 'install_url': install_url(req)}
+
+
+@route('GET', '/api/shortcut/{ticket}', auth='public')
+def install_shortcut(req):
+    """Claims one signed slot for the ticket's member: its key becomes a new iPhone device, its file is sent once and deleted."""
+    t = req.params['ticket']
+    parts = t.split('.')
+    if len(parts) != 3 or not parts[1].isdigit() or not hmac.compare_digest(t, _ticket(req.db, parts[0], parts[1])):
+        raise ApiError(404, 'this install link is not valid')
+    issued = int(parts[1])
+    if time.time() - issued > TICKET_MINUTES * 60:
+        raise ApiError(410, 'this install link expired: go back to Ledger and tap Install again')
+    m = req.db.one("SELECT * FROM members WHERE id = :id AND removed_at IS NULL AND role != 'viewer'", id=parts[0])
+    if not m:
+        raise ApiError(404, 'this install link is not valid')
+    hh = Scoped(req.db, m['household_id'])
+    since = datetime.fromtimestamp(issued, timezone.utc).isoformat(timespec='seconds')
+    if hh.one('SELECT 1 FROM devices WHERE household_id = :hid AND member_id = :m AND created_at >= :t', m=m['id'], t=since):
+        raise ApiError(410, 'this install link was used: go back to Ledger and tap Install again')  # one phone per ticket
+    for f in sorted(SLOTS.glob('*.shortcut')):
+        mine = f.with_suffix('.claimed')
+        try:
+            f.rename(mine)  # atomic: of two taps, only one gets this slot
+        except OSError:
+            continue
+        sha_file = f.with_suffix('.sha')
+        data, key_hash = mine.read_bytes(), sha_file.read_text().strip()
+        hh.insert('devices', user_id=m['user_id'], member_id=m['id'], name='iPhone', platform='iphone',
+                  key_hash=key_hash, created_at=now(), last_seen='')
+        mine.unlink()
+        sha_file.unlink()
+        req.headers_out += [('Content-Disposition', 'attachment; filename="Ledger SMS.shortcut"'), ('Cache-Control', 'no-store')]
+        return 200, data, 'application/octet-stream'
+    raise ApiError(410, 'no ready-made Shortcut left: go back to Ledger and use Copy setup')
 
 
 @route('POST', '/api/devices')

@@ -67,7 +67,7 @@ class Client:
                     self.cookies.pop(name, None)
                 else:
                     self.cookies[name] = value
-        return got['status'], json.loads(data)
+        return got['status'], (data if dict(got['headers']).get('Content-Type') == 'application/octet-stream' else json.loads(data))
 
     def ok(self, method, path, body=None, status=(200, 201), **kw):
         code, out = self.call(method, path, body, **kw)
@@ -375,13 +375,39 @@ class IngestTest(Base):
         bad = [{'sender': 'X', 'body': 'SAR 1', 'received_at': 'yesterday'}]
         self.assertEqual(Client().call('POST', '/api/ingest/sms/batch', {'messages': bad}, bearer=self.key)[0], 400)
 
+    def test_one_tap_install_from_a_signed_slot(self):
+        from api import households
+        o = signup('slots@x.com')
+        with tempfile.TemporaryDirectory() as tmp:
+            households.SLOTS, old = Path(tmp), households.SLOTS
+            try:
+                self.assertEqual(o.ok('GET', '/api/devices')['install_url'], '')  # no stock: the app shows copy + paste
+                key = 'slot-key-' + 'x' * 30
+                (Path(tmp) / 'a1.shortcut').write_bytes(b'AEA1signed')
+                (Path(tmp) / 'a1.sha').write_text(auth.sha(key))
+                url = o.ok('GET', '/api/devices')['install_url']
+                self.assertTrue(url.startswith('/api/shortcut/'), url)
+                self.assertEqual(Client().call('GET', url[:-1] + ('0' if url[-1] != '0' else '1'))[0], 404)  # tampered ticket
+                self.assertEqual(Client().call('GET', url), (200, b'AEA1signed'))  # no cookie: a Safari sheet has none
+                self.assertEqual(list(Path(tmp).iterdir()), [])  # sent once, then gone
+                [dev] = o.ok('GET', '/api/devices')['items']
+                self.assertEqual((dev['name'], dev['platform']), ('iPhone', 'iphone'))
+                sms = {'sender': 'AlRajhiBank', 'body': 'Purchase SAR 9.00 at HERFY'}
+                self.assertEqual(Client().call('POST', '/api/ingest/sms/batch', sms, bearer=key), (200, {'received': 1, 'stored': 1}))
+                (Path(tmp) / 'b2.shortcut').write_bytes(b'x')
+                (Path(tmp) / 'b2.sha').write_text('h')
+                self.assertEqual(Client().call('GET', url)[0], 410)  # a ticket makes one phone
+            finally:
+                households.SLOTS = old
+
     def test_ios_shortcut_plist(self):
         import importlib.util, plistlib
         spec = importlib.util.spec_from_file_location('make_shortcut', Path(__file__).parent.parent / 'scripts' / 'make_shortcut.py')
         mod = importlib.util.module_from_spec(spec)
         spec.loader.exec_module(mod)
         d = plistlib.loads(plistlib.dumps(mod.shortcut(), fmt=plistlib.FMT_BINARY))
-        post = d['WFWorkflowActions'][-1]['WFWorkflowActionParameters']
+        post = next(a for a in d['WFWorkflowActions'] if a['WFWorkflowActionIdentifier'].endswith('downloadurl'))['WFWorkflowActionParameters']
+        self.assertEqual(d['WFWorkflowActions'][-1]['WFWorkflowActionIdentifier'], 'is.workflow.actions.nothing')  # ends quietly, no result shown
         self.assertEqual((post['WFHTTPMethod'], post['WFHTTPBodyType']), ('POST', 'JSON'))
         keys = [i['WFKey']['Value']['string'] for i in post['WFJSONValues']['Value']['WFDictionaryFieldValueItems']]
         self.assertEqual(keys, ['sender', 'body', 'received_at'])
@@ -401,6 +427,9 @@ class IngestTest(Base):
         self.assertEqual(token(auth)['OutputUUID'], acts['key'])
         date = next(a for a in d['WFWorkflowActions'] if a['WFWorkflowActionIdentifier'].endswith('format.date'))['WFWorkflowActionParameters']['WFDate']
         self.assertEqual((date['WFSerializationType'], token(date)['Type']), ('WFTextTokenString', 'CurrentDate'))  # iOS drops a bare attachment here
+        baked = mod.shortcut('{"url": "u", "key": "k"}')  # a ready-made slot: the setup built in, no question
+        self.assertEqual((baked['WFWorkflowImportQuestions'], baked['WFWorkflowActions'][0]['WFWorkflowActionParameters']['WFTextActionText']),
+                         ([], '{"url": "u", "key": "k"}'))
         made = self.c.ok('POST', '/api/devices', {'name': 'iPhone', 'platform': 'iphone'})
         self.assertNotIn('connect_url', made)
         self.assertEqual(set(json.loads(made['setup'])), {'url', 'key'})  # what the app copies for the paste

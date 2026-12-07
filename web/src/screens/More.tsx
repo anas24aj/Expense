@@ -828,7 +828,7 @@ export function ImportPage() {
 const APK_URL = 'https://github.com/anas24aj/Expense/releases/latest';
 
 export function DevicesPage() {
-  const q = useApi<{ items: Device[]; shortcut_url: string }>('/devices');
+  const q = useApi<{ items: Device[]; shortcut_url: string; install_url: string }>('/devices');
   const log = useApi<{ items: { at: string; device: string; sender: string; outcome: string }[] }>('/ingest/log');
   const [platform, setPlatform] = useState<'iphone' | 'android'>(/android/i.test(navigator.userAgent) ? 'android' : 'iphone');
   const [made, setMade] = useState<DeviceCreated | null>(null);
@@ -841,16 +841,14 @@ export function DevicesPage() {
     setMade(r);
     copy(r.setup, toast, 'Setup copied');
   };
-  // one tap: a new key, its setup on the clipboard, then the Shortcut opens; its import question takes the paste
+  // fallback when the ready-made stock is empty: a new key and its setup on the clipboard; the Shortcut's import question takes the paste
   const install = async () => {
     const req = add.mutateAsync({ name: 'iPhone', platform: 'iphone' });
     // the write starts inside the tap (Safari needs that) and resolves once the key exists
     const copied = navigator.clipboard.write([new ClipboardItem({ 'text/plain': req.then(r => new Blob([r.setup], { type: 'text/plain' })) })])
       .then(() => true, () => false);
-    const r = await req;
-    setMade(r);
-    if (await copied) window.location.href = r.shortcut_url || shortcut!;
-    else toast('Tap “Copy setup”, then “Install Shortcut”');
+    setMade(await req);
+    toast(await copied ? 'Setup copied: now tap Install Shortcut' : 'Tap Copy setup, then Install Shortcut');
   };
   return (
     <Page title="Phones" back="/more" subtitle="Bank SMS go straight in. Each phone gets its own key.">
@@ -858,14 +856,18 @@ export function DevicesPage() {
       {platform === 'iphone' && shortcut ? (
         <div className="glass card stack">
           <div className="steps">
-            <div className="step"><span className="n">1</span><div><b>Install and connect</b><p className="caption">On this iPhone, tap the button. When iOS shows the Shortcut, tap the setup field → <b>Paste</b> → <b>Add Shortcut</b>. Your key is now inside it. (Had an older Ledger SMS? Choose <b>Replace</b>.)</p></div></div>
+            <div className="step"><span className="n">1</span><div><b>Install</b><p className="caption">{q.data?.install_url
+              ? <>On this iPhone, tap the button, then <b>Add Shortcut</b>. Your key is already inside it. Tap <b>Done</b> to come back here. (Had an older Ledger SMS? Choose <b>Replace</b>.)</>
+              : <>On this iPhone, tap the button, then <b>Install Shortcut</b>. When iOS shows it, tap the setup field → <b>Paste</b> → <b>Add Shortcut</b>, then <b>Done</b> to come back here.</>}</p></div></div>
             <div className="step"><span className="n">2</span><div><b>Add the automation</b><p className="caption">Apple makes you add this one yourself. Shortcuts → Automation → <b>+</b> → <b>Message</b> → Message Contains <b>SAR</b> → <b>Run Immediately</b> (Notify When Run off) → Next → <b>Ledger SMS</b>. Do the same for <b>INR</b> and <b>Rs</b>. Test by texting yourself “SAR 1.00 test”: it shows under Recent deliveries.</p></div></div>
           </div>
-          <button className="btn block" onClick={install} disabled={add.isPending}><Icon name="download" />Install and connect this iPhone</button>
+          {/* target=_blank: from the Home Screen app iOS opens it in a Safari sheet with Done; a download inside the app strands it */}
+          {q.data?.install_url
+            ? <a className="btn block" href={q.data.install_url} target="_blank" rel="noopener" onClick={() => setTimeout(() => q.refetch(), 3000)}><Icon name="download" />Install on this iPhone</a>
+            : <button className="btn block" onClick={install} disabled={add.isPending}><Icon name="copy" />Make a key and copy setup</button>}
           {made && <>
-            <button className="btn block secondary" onClick={() => copy(made.setup, toast, 'Setup copied')}><Icon name="copy" />Copy setup</button>
-            <a className="btn block secondary" href={shortcut}><Icon name="download" />Install Shortcut</a>
-            <p className="footnote">Didn’t open? Tap <b>Copy setup</b>, then <b>Install Shortcut</b>, and paste when iOS asks.</p>
+            <a className="btn block" href={shortcut} target="_blank" rel="noopener"><Icon name="download" />Install Shortcut</a>
+            <button className="btn block secondary" onClick={() => copy(made.setup, toast, 'Setup copied')}><Icon name="copy" />Copy setup again</button>
           </>}
         </div>
       ) : platform === 'iphone' ? (
