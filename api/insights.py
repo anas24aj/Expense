@@ -400,6 +400,17 @@ def in_ccy(ctx, c):
     return {**ctx, 'txns': [t for t in ctx['txns'] if t['currency'] == c], 'cur': c}
 
 
+def pace(txns, m, today, c):
+    """How month m is going by today's day of the month: spent so far, last month by the same day, and the usual by the
+    same day (average of the 3 months before that have any data in this currency). For a past month: the whole month."""
+    day = int(today[8:10]) if today[:7] == m else 31
+    by = lambda k: sum(engine.counted(t) for t in txns if t['day'].startswith(k) and int(t['day'][8:10]) <= day)
+    seen = {t['day'][:7] for t in txns}
+    prev = [k for k in (engine.add_months(m, -i) for i in (1, 2, 3)) if k in seen]
+    return {'day': day, 'spent': M(by(m), c), 'last_month': M(by(engine.add_months(m, -1)), c),
+            'usual': M(round(sum(by(k) for k in prev) / len(prev)), c) if prev else None}
+
+
 def by_currency(ctx, m):
     """Month m per currency, never added together: spent, income, the 12-month trend, categories and losses."""
     months = [engine.add_months(m, -k) for k in range(11, -1, -1)]
@@ -412,6 +423,7 @@ def by_currency(ctx, m):
         if not any(t['spent']['minor'] or t['income']['minor'] for t in trend):
             continue
         out.append({'currency': c, 'spent': trend[-1]['spent'], 'income': trend[-1]['income'], 'trend': trend, 'loss': M(sum(loss.values()), c),
+                    'pace': pace(x['txns'], m, ctx['today'], c),
                     'by_category': [{'category': k, 'amount': M(y, c)} for k, y in sorted(cats.items(), key=lambda kv: -kv[1])]})
     return out
 

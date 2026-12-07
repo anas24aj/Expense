@@ -117,6 +117,8 @@ export interface Claim { id: string; name: string; payer: string; status: 'draft
 export interface SalaryEntry { id: string; member_id: string | null; member_name: string; from_month: string; amount: Money; kind: 'base' | 'arrears' | 'bonus'; note: string }
 export interface Settings { salary: Money | null; salary_day: number | null; emergency_months: number; debt_strategy: 'avalanche' | 'snowball'; extra_to_debt_minor: number; fd_rates_bp?: Record<string, number> | null }
 
+/** How the month is going by today's day: so far, last month by the same day, the usual (3-month average) by the same day. */
+export type Pace = { day: number; spent: Money; last_month: Money; usual: Money | null };
 export interface MonthInsight {
   month: string; currency: Currency; income: Money; spent: Money; committed_due: Money; committed_paid: Money; set_aside: Money; free: Money;
   by_category: { category: string; amount: Money; last?: Money }[]; by_purpose: Record<string, Money> | { purpose: string; amount: Money }[]; other_out?: Money;
@@ -128,7 +130,7 @@ export interface MonthInsight {
   saved?: Money; last_month?: { month: string; income: Money; spent: Money; saved: Money };
   trend?: { month: string; spent: Money; income: Money }[];
   // the same month per currency, as spent (never converted or added): Saudi first, then India
-  by_currency?: { currency: Currency; spent: Money; income: Money; loss: Money; trend: { month: string; spent: Money; income: Money }[]; by_category: { category: string; amount: Money }[] }[];
+  by_currency?: { currency: Currency; spent: Money; income: Money; loss: Money; pace?: Pace; trend: { month: string; spent: Money; income: Money }[]; by_category: { category: string; amount: Money }[] }[];
 }
 /** /insights/payoff: cards first (costliest first), EMIs as scheduled; months counted from this month. */
 export interface Payoff {

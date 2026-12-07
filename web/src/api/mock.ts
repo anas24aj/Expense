@@ -401,7 +401,18 @@ function month(m = ym(0)) {
     owed_by_you: { loans: SAR(206102), cards: SAR(8390), bnpl: SAR(900), people: SAR(120), total: SAR(215512) },
     owed_to_you: { people: SAR(385), claims: SAR(2912), total: SAR(3297) }, interest_month: SAR(INTEREST.cards + INTEREST.loans), fx: { SAR_INR: 24.9, at: day(0) },
     spent_by_currency: [INR(54420), SAR(8916)],
+    by_currency: [ccyMonth('SAR', cats.slice(0, 8).map(([c, v]) => [c, Math.round(v * k(back) * 0.8)]), 26000, back === 0 ? 0.93 : 1),
+      ccyMonth('INR', [['Family', 18000], ['Groceries', 9800], ['Bills & Utilities', 6400], ['Shopping', 8200], ['Dining', 4100], ['Health', 2900], ['Transport', 2100], ['Education', 2920]], 0, back === 0 ? 1.24 : 1)],
   };
+}
+// one currency's month, scaled so the mock shows Saudi on track and India over the usual pace
+function ccyMonth(c: 'SAR' | 'INR', cats: [string, number][], income: number, vsUsual: number) {
+  const m = (v: number) => (c === 'SAR' ? SAR(v) : INR(v)), total = cats.reduce((a, [, v]) => a + v, 0), d = new Date().getDate(), share = Math.min(1, d / 30);
+  const spent = Math.round(total * share * vsUsual), usual = Math.round(total * share);
+  return { currency: c, spent: m(spent), income: m(income), loss: m(Math.round(total * 0.02)),
+    trend: Array.from({ length: 12 }, (_, i) => ({ month: shiftYm(ym(0), i - 11), spent: m(i === 11 ? spent : Math.round(total * (1 + 0.06 * Math.sin(i)))), income: m(income) })),
+    by_category: cats.map(([k, v]) => ({ category: k, amount: m(Math.round(v * share * vsUsual)) })).sort((a, b) => b.amount.minor - a.amount.minor),
+    pace: { day: d, spent: m(spent), last_month: m(Math.round(usual * 1.05)), usual: m(usual) } };
 }
 const shiftYm = (m: string, n: number) => { const d = new Date(Number(m.slice(0, 4)), Number(m.slice(5)) - 1 + n, 1); return `${d.getFullYear()}-${pad(d.getMonth() + 1)}`; };
 // cards first (HDFC 36% assumed, then SNB 27%) with the free money; the loans keep their EMIs (or are prepaid after)

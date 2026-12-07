@@ -1,11 +1,12 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
+import { createPortal } from 'react-dom';
 import { useInfiniteQuery } from '@tanstack/react-query';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { api, ApiError, qs, useApi, useWrite } from '../api/client';
 import type { Account, Asset, Category, Money as M, Claim, Fund, HouseholdFull, Liability, MerchantGroup, Person, Purpose, SuggestedTransfer, Txn, TxnDetail } from '../api/types';
 import { acctLabel, dayLabel, fmt, monthLabel, shiftMonth, shortDate, sumByCurrency, thisMonth, today, toMinor } from '../lib/format';
 import {
-  AmountInput, Avatar, CategoryTile, Chip, EmptyState, ErrorCard, Field, Icon, List, ListRow, MiniBars, Money, Monies, Page, PageSkeleton, Section, Segmented, Sheet, Skeleton, Tile, Toggle, useToast,
+  AmountInput, Avatar, CategoryTile, Chip, EmptyState, ErrorCard, Field, Icon, List, ListRow, MiniBars, Money, Monies, Page, PageSkeleton, Section, Segmented, Sheet, Skeleton, Tile, useToast,
 } from '../ui';
 
 export const PURPOSES: { value: Purpose; label: string }[] = [
@@ -18,7 +19,69 @@ const purposeLabel = (p: string) => PURPOSES.find(x => x.value === p)?.label || 
 
 /** The bank's own text under the clean vendor name, when it says more than the name. */
 const rawOf = (t: Txn) => (t.merchant_raw && t.merchant_raw.trim().toLowerCase() !== (t.merchant || '').trim().toLowerCase() ? t.merchant_raw.trim() : '');
+/** A row you can swipe left (Move / Ignore) or press and hold (Move) on touch; tap and Enter still open it. */
 export function TxnRow({ t, onOpen }: { t: Txn; onOpen: (t: Txn) => void }) {
+  const [x, setX] = useState(0);             // how far the row is slid left, 0 or -SWIPE_W
+  const [drag, setDrag] = useState<number | null>(null);
+  const [moving, setMoving] = useState(false);  // the category sheet for this row
+  const g = useRef<{ x: number; y: number; timer?: ReturnType<typeof setTimeout>; swiping: boolean; fired: boolean } | null>(null);
+  const move = useMove();
+  const toast = useToast();
+  const patch = useWrite<Record<string, unknown>, Txn>('PATCH', b => `/transactions/${b.id}`);
+  const clear = () => { if (g.current?.timer) clearTimeout(g.current.timer); };
+  const ignore = async () => {
+    setX(0);
+    try { await patch.mutateAsync({ id: t.id, purpose: 'ignore' }); toast('Ignored — left out of totals', () => patch.mutate({ id: t.id, purpose: t.purpose })); }
+    catch (e) { toast(`Not saved: ${(e as Error).message}`); }
+  };
+  const down = (e: React.PointerEvent) => {
+    if (e.button > 0) return;
+    const timer = setTimeout(() => { if (g.current && !g.current.swiping) { g.current.fired = true; setMoving(true); } }, 500);
+    g.current = { x: e.clientX, y: e.clientY, timer, swiping: false, fired: false };
+  };
+  const mv = (e: React.PointerEvent) => {
+    const s = g.current;
+    if (!s || s.fired) return;
+    const dx = e.clientX - s.x, dy = e.clientY - s.y;
+    if (!s.swiping && (Math.abs(dx) > 8 || Math.abs(dy) > 8)) {
+      clear();
+      if (e.pointerType === 'touch' && Math.abs(dx) > Math.abs(dy) * 1.5) { s.swiping = true; try { (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId); } catch { /* no live pointer */ } }
+      else { g.current = null; return; }  // a scroll or a mouse drag: leave it alone
+    }
+    if (s.swiping) setDrag(Math.max(-SWIPE_W - 24, Math.min(0, x + dx)));
+  };
+  const up = () => {
+    clear();
+    const s = g.current;
+    if (s?.swiping && drag !== null) setX(drag < -SWIPE_W / 2 ? -SWIPE_W : 0);
+    setDrag(null);
+    if (s?.swiping || s?.fired) setTimeout(() => { g.current = null; }, 0); else g.current = null;
+  };
+  const swallow = (e: React.SyntheticEvent) => {  // the click after a swipe or a long press is not a tap
+    if (g.current?.swiping || g.current?.fired) { e.stopPropagation(); e.preventDefault(); } else if (x) { e.stopPropagation(); e.preventDefault(); setX(0); }
+  };
+  return (
+    <>
+      <div className="swipe-row">
+        <div className="swipe-acts" aria-hidden={!x}>
+          <button type="button" tabIndex={x ? 0 : -1} className="mv" onClick={() => { setX(0); setMoving(true); }}><Icon name="tag" size={18} />Move</button>
+          <button type="button" tabIndex={x ? 0 : -1} className="ig" onClick={ignore}><Icon name="eyeOff" size={18} />Ignore</button>
+        </div>
+        <div className={`swipe-fg ${drag !== null ? 'dragging' : ''}`} style={{ transform: `translateX(${drag ?? x}px)` }} onPointerDown={down} onPointerMove={mv} onPointerUp={up} onPointerCancel={up}
+          onClickCapture={swallow} onContextMenu={e => { if (g.current?.fired) e.preventDefault(); }}>
+          <TxnRowBody t={t} onOpen={onOpen} />
+        </div>
+      </div>
+      {moving && (
+        <Sheet open onClose={() => setMoving(false)} title={`Move ${t.merchant}`} detent="medium">
+          <CategoryPicker current={t.category} onPick={async c => { if (await move(t, c)) setMoving(false); }} />
+        </Sheet>
+      )}
+    </>
+  );
+}
+const SWIPE_W = 168;
+function TxnRowBody({ t, onOpen }: { t: Txn; onOpen: (t: Txn) => void }) {
   const credit = t.direction === 'credit';
   const raw = rawOf(t);
   if (t.purpose === 'transfer') {  // money moved between your own accounts or onto a card: not spending
@@ -232,26 +295,27 @@ const personToast = (purpose: Purpose, name: string) => ({
 } as Record<string, string>)[purpose] || name;
 export function TxnSheet({ txn, onClose }: { txn: Txn | null; onClose: () => void }) {
   const [mode, setMode] = useState<Mode>(null);
-  const [all, setAll] = useState(false);
+  const move = useMove();
   const detail = useApi<TxnDetail>(txn ? `/transactions/${txn.id}` : null);
   const assets = useApi<{ items: Asset[] }>(txn ? '/assets' : null);
   const pots = (useApi<{ items: Fund[] }>(txn ? '/funds' : null).data?.items || []).filter(f => f.pot && f.pot.rent.currency === txn?.amount.currency);
   const t = detail.data || (txn as TxnDetail | null);
   const toast = useToast();
   const patch = useWrite<Record<string, unknown>, Txn>('PATCH', () => `/transactions/${txn!.id}`);
-  const close = () => { setMode(null); setAll(false); onClose(); };
+  const close = () => { setMode(null); onClose(); };
   const apply = async (body: Record<string, unknown>, msg: string, undo?: Record<string, unknown>) => {
-    await patch.mutateAsync({ ...body, apply_to_merchant: all || undefined });
-    toast(all ? `${msg} — and all ${t!.merchant}` : msg, undo ? () => patch.mutate(undo) : undefined);
+    await patch.mutateAsync(body);
+    toast(msg, undo ? () => patch.mutate(undo) : undefined);
     close();
   };
-  if (!t) return null;
+  const pick = async (c: string) => { if (await move(t!, c)) close(); };
+  if (!t) return <MovePromptHost />;
   const actions: { k: string; icon: string; label: string; on?: boolean; run: () => void }[] = [
     { k: 'split', icon: 'split', label: 'Split', on: !!t.split_mine, run: () => setMode('split') },
     { k: 'person', icon: 'person', label: 'For someone', on: !!t.person, run: () => setMode('person') },
     { k: 'claim', icon: 'briefcase', label: 'Claim', on: t.purpose === 'claim', run: () => setMode('claim') },
     { k: 'transfer', icon: 'transfer', label: 'Transfer', on: t.purpose === 'transfer', run: () => apply({ purpose: 'transfer' }, 'Marked as a transfer — not spending', { purpose: t.purpose }) },
-    { k: 'category', icon: 'tag', label: 'Category', run: () => setMode('category') },
+    { k: 'category', icon: 'tag', label: 'All categories', run: () => setMode('category') },
     { k: 'ignore', icon: 'eyeOff', label: 'Ignore', on: t.purpose === 'ignore', run: () => apply({ purpose: 'ignore' }, 'Ignored — left out of totals', { purpose: t.purpose }) },
     { k: 'note', icon: 'note', label: 'Note', on: !!t.note, run: () => setMode('note') },
     { k: 'spend', icon: 'cart', label: 'Spending', on: t.purpose === 'spend', run: () => apply({ purpose: 'spend' }, 'Counted as spending', { purpose: t.purpose }) },
@@ -264,10 +328,11 @@ export function TxnSheet({ txn, onClose }: { txn: Txn | null; onClose: () => voi
   ];
   const titles: Record<string, string> = { category: 'Category', person: 'Who was it with?', split: 'Split with', claim: 'Add to claim', note: 'Note', loan: 'Which loan?', asset: 'Vehicle / home cost', pot: 'Shared pot',
     link: 'The other side of this transfer', account: 'Which account?', trip: 'Trip' };
-  return (
+  return (<>
+    <MovePromptHost />
     <Sheet open={!!txn} onClose={close} title={mode ? titles[mode] : undefined} detent={mode ? 'medium' : 'auto'}
       lead={mode && <button className="link-btn" onClick={() => setMode(null)}><Icon name="chevL" size={16} /> Back</button>}>
-      {mode === 'category' ? <CategoryPicker onPick={c => apply({ category: c, purpose: t.purpose === 'transfer' ? 'spend' : undefined }, `Moved to ${c}`, { category: t.category })} />
+      {mode === 'category' ? <CategoryPicker current={t.category} focus onPick={pick} />
         : mode === 'person' ? <PersonPicker direction={t.direction} onPick={(p, purpose) => apply({ person: { kind: p.kind, id: p.id }, purpose }, personToast(purpose, p.name))} />
         : mode === 'loan' ? <LoanPicker t={t} onPick={l => (l ? apply({ liability_id: l.id }, `Counted as a ${l.name} payment`, { liability_id: t.liability_id ?? null, purpose: t.purpose })
           : apply({ liability_id: null, purpose: 'spend' }, 'Unlinked from the loan'))} />
@@ -297,10 +362,10 @@ export function TxnSheet({ txn, onClose }: { txn: Txn | null; onClose: () => voi
                 {t.split_mine && <span className="badge green">Yours: {fmt(t.split_mine)}</span>}
               </div>
             </div>
+            <CategoryChips current={t.category} onPick={pick} onSearch={() => setMode('category')} />
             <div className="actions-grid" role="group" aria-label="Actions">
               {actions.map(a => <button key={a.k} type="button" className={`action ${a.on ? 'on' : ''}`} onClick={a.run} aria-pressed={!!a.on}><Icon name={a.icon} />{a.label}</button>)}
             </div>
-            <List><Toggle label={`Apply to all from ${t.merchant}`} sub="Future ones too — we’ll remember" checked={all} onChange={setAll} /></List>
             {t.note && <div className="glass card caption"><Icon name="note" size={14} /> {t.note}</div>}
             {detail.data?.raw && (
               <details className="caption">
@@ -311,13 +376,82 @@ export function TxnSheet({ txn, onClose }: { txn: Txn | null; onClose: () => voi
           </div>
         )}
     </Sheet>
+  </>);
+}
+
+/* ---------- re-categorising: chips, search, and the "move the rest too?" prompt ---------- */
+type MovedPrompt = { id: string; merchant: string; from: string | null; to: string };
+let movedPrompt: MovedPrompt | null = null;
+const movedSubs = new Set<() => void>();
+const setMoved = (p: MovedPrompt | null) => { movedPrompt = p; movedSubs.forEach(f => f()); };
+
+/** Change one transaction's category (the API saves it as an owner edit, so imports never overwrite it); then ask about the rest from that shop. */
+function useMove() {
+  const patch = useWrite<Record<string, unknown>, Txn>('PATCH', b => `/transactions/${b.id}`);
+  const toast = useToast();
+  return async (t: Txn, category: string): Promise<boolean> => {
+    if (category === t.category) return true;
+    try { await patch.mutateAsync({ id: t.id, category, purpose: t.purpose === 'transfer' ? 'spend' : undefined }); }
+    catch (e) { toast(`Not saved: ${(e as Error).message}`); return false; }
+    if (t.merchant) setMoved({ id: t.id, merchant: t.merchant, from: t.category, to: category });
+    else toast(`Moved to ${category}`, () => patch.mutate({ id: t.id, category: t.category }));
+    return true;
+  };
+}
+
+function MovePromptHost() {
+  const p = useSyncExternalStore(cb => { movedSubs.add(cb); return () => { movedSubs.delete(cb); }; }, () => movedPrompt);
+  const patch = useWrite<Record<string, unknown>, Txn>('PATCH', b => `/transactions/${b.id}`);
+  const toast = useToast();
+  useEffect(() => {
+    if (!p) return;
+    const t = setTimeout(() => setMoved(null), 10000);
+    return () => clearTimeout(t);
+  }, [p]);
+  if (!p) return null;
+  const run = async (body: Record<string, unknown>, msg: string) => {
+    setMoved(null);
+    try { await patch.mutateAsync({ id: p.id, ...body }); toast(msg); } catch (e) { toast(`Not saved: ${(e as Error).message}`); }
+  };
+  return createPortal(
+    <div className="recat-prompt glass" role="status" aria-live="polite">
+      <div>Moved to <b>{p.to}</b>. Also move the other payments from <b>{p.merchant}</b>, and future ones?</div>
+      <div className="row-flex">
+        <button type="button" className="btn small" onClick={() => run({ category: p.to, apply_to_merchant: true }, `All ${p.merchant} → ${p.to}`)}>Yes, all</button>
+        <button type="button" className="btn small secondary" onClick={() => setMoved(null)}>Just this one</button>
+        <button type="button" className="link-btn" onClick={() => run({ category: p.from }, 'Put back')}>Undo</button>
+      </div>
+    </div>, document.body);
+}
+
+/** The categories worth one tap: the current one first (on), then the usual ones; "Search…" opens the full list. */
+function CategoryChips({ current, onPick, onSearch }: { current: string | null; onPick: (c: string) => void; onSearch?: () => void }) {
+  const cats = useApi<{ items: Category[] }>('/categories');
+  const names = (cats.data?.items || []).filter(c => c.kind === 'spend').map(c => c.name);  // shortcut: no usage counts on /categories, so QUICK order stands in
+  const has = new Set(names);
+  const list = [...new Set([...(current && has.has(current) ? [current] : []), ...QUICK.filter(c => has.has(c)), ...names])].slice(0, 8);
+  return (
+    <div className="chips" role="group" aria-label="Move to a category">
+      {list.map(c => <Chip key={c} on={c === current} onClick={() => onPick(c)}>{c}</Chip>)}
+      {onSearch && <Chip icon="search" onClick={onSearch}>Search…</Chip>}
+    </div>
   );
 }
 
-function CategoryPicker({ onPick }: { onPick: (name: string) => void }) {
+function CategoryPicker({ onPick, current = null, focus }: { onPick: (name: string) => void; current?: string | null; focus?: boolean }) {
   const cats = useApi<{ items: Category[] }>('/categories');
+  const [text, setText] = useState('');
   if (!cats.data) return <PageSkeleton />;
-  return <List>{cats.data.items.filter(c => c.kind === 'spend').map(c => <ListRow key={c.id} icon={<CategoryTile category={c.name} />} title={c.name} onClick={() => onPick(c.name)} chevron={false} />)}</List>;
+  const w = text.trim().toLowerCase();
+  const items = cats.data.items.filter(c => c.kind === 'spend' && c.name.toLowerCase().includes(w));
+  return (
+    <div className="stack">
+      <div className="search"><Icon name="search" /><input className="input" type="search" placeholder="Search categories" value={text} onChange={e => setText(e.target.value)} aria-label="Search categories" autoFocus={focus} /></div>
+      {!w && <CategoryChips current={current} onPick={onPick} />}
+      {items.length ? <List>{items.map(c => <ListRow key={c.id} icon={<CategoryTile category={c.name} />} title={c.name} end={c.name === current ? <Icon name="check" size={22} className="pos" /> : undefined} onClick={() => onPick(c.name)} chevron={false} />)}</List>
+        : <p className="caption" style={{ padding: 12, textAlign: 'center' }}>No category matches “{text}”.</p>}
+    </div>
+  );
 }
 function usePeople() { return (useApi<{ items: Person[] }>('/people').data?.items || []).filter(p => p.relation !== 'self'); }
 function PersonPicker({ direction, onPick }: { direction: 'debit' | 'credit'; onPick: (p: Person, purpose: Purpose) => void }) {
@@ -585,11 +719,50 @@ function PossibleTransfers() {
   );
 }
 
+/** One shop at a time: our guess as one big button, the usual categories as chips, or skip. */
+function SortCard({ g, answers, onAnswer, onSkip, onSearch }: { g: MerchantGroup; answers: Answer[]; onAnswer: (a: Answer) => void; onSkip: () => void; onSearch: () => void }) {
+  const sample = useApi<{ items: Txn[] }>(g.merchant ? '/transactions' : null, { q: g.merchant, review: 1, limit: 3 });
+  const credit = g.direction === 'credit';
+  const guess = g.merchant && !credit && g.category && g.category !== 'Uncategorized' ? g.category : null;
+  const spend = (c: string): Answer => ({ label: c, category: c, purpose: 'spend' });
+  return (
+    <article className="glass card stack sort-card sort-one" aria-label={g.merchant || 'No shop name'}>
+      <div className="row-flex">
+        <CategoryTile category={g.category} merchant={g.merchant} />
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <b className="ellipsis" style={{ fontSize: 20 }}>{g.merchant || 'No shop name'}</b>
+          <div className="caption">{g.count} payment{g.count === 1 ? '' : 's'} · last {shortDate(g.last_day)} · {g.account_name}</div>
+        </div>
+        <span className="num" style={{ fontWeight: 700, fontSize: 18 }}><Monies items={g.totals} /></span>
+      </div>
+      {!!sample.data?.items.length && (
+        <ul className="sort-sample" aria-label="A few of the payments">
+          {sample.data.items.slice(0, 3).map(t => <li key={t.id}><span>{shortDate(t.day)}</span><span className="ellipsis">{t.account_name || ''}</span><span className="num">{fmt(t.amount)}</span></li>)}
+        </ul>
+      )}
+      {guess && <button type="button" className="btn block" onClick={() => onAnswer(spend(guess))}><Icon name="check" size={18} />Yes, {guess}</button>}
+      {g.merchant ? (
+        credit ? (
+          <div className="chips wrap" role="group" aria-label={`Sort ${g.merchant}`}>{answers.map(a => <button key={a.label} type="button" className="chip" onClick={() => onAnswer(a)}>{a.label}</button>)}</div>
+        ) : (<>
+          <CategoryChips current={g.category} onPick={c => onAnswer(spend(c))} onSearch={onSearch} />
+          <div className="chips wrap" role="group" aria-label="Not spending">
+            {answers.filter(a => a.category === undefined).map(a => <button key={a.label} type="button" className="chip" onClick={() => onAnswer(a)}>{a.label}</button>)}
+          </div>
+        </>)
+      ) : <Link to="/activity?review=1" className="caption">Open them one by one in Activity</Link>}
+      <button type="button" className="btn small secondary block" onClick={onSkip}>Skip</button>
+    </article>
+  );
+}
+
 export function ReviewPage() {
   const q = useApi<{ items: MerchantGroup[]; count: number }>('/review/merchants');
   const cats = useApi<{ items: Category[] }>('/categories');
   const [done, setDone] = useState<string[]>([]);
   const [shown, setShown] = useState(40);
+  const [skipped, setSkipped] = useState<string[]>([]);
+  const [seeAll, setSeeAll] = useState(false);
   const [more, setMore] = useState<MerchantGroup | null>(null);
   const toast = useToast();
   const sort = useWrite<{ merchant: string; category?: string; purpose?: string }, { updated: number; left: number }>('POST', '/review/merchant');
@@ -604,6 +777,10 @@ export function ReviewPage() {
       onError: e => { setDone(d => d.filter(m => m !== g.merchant)); toast(`Not saved: ${e.message}`); },
     });
   };
+  const todo = groups.filter(g => !skipped.includes(g.merchant));
+  const cur = todo[0];
+  const total = q.data?.items.length || 0;
+  const step = total - todo.length + 1;
   const answers = (g: MerchantGroup): Answer[] => g.direction === 'credit'
     ? [{ label: 'Income', category: 'Income', purpose: 'income' }, { label: 'Refund', purpose: 'refund' }, { label: 'My own transfer', purpose: 'transfer' }, { label: 'Ignore', purpose: 'ignore' }]
     : [...(g.category && g.category !== 'Uncategorized' ? [g.category] : []), ...quick.filter(c => c !== g.category).slice(0, 5)].map((c): Answer => ({ label: c, category: c, purpose: 'spend' }))
@@ -615,7 +792,15 @@ export function ReviewPage() {
         <EmptyState icon="check" title="All sorted" text="New ones show up here when we’re not sure." action={<button className="btn small" onClick={() => { setDone([]); q.refetch(); }}>Refresh</button>} />
       ) : (
         <>
-          {groups.slice(0, shown).map(g => (
+          <div className="between">
+            <span className="caption" aria-live="polite">{!seeAll && cur ? `${step} of ${total} shops` : `${groups.length} shops`}</span>
+            <button type="button" className="link-btn" onClick={() => setSeeAll(v => !v)}>{seeAll ? 'One at a time' : 'See all'}</button>
+          </div>
+          {!seeAll && !cur && (
+            <EmptyState icon="check" title="Skipped the rest" text={`${groups.length} shop${groups.length === 1 ? '' : 's'} left for later.`} action={<button className="btn small" onClick={() => setSkipped([])}>Go back to them</button>} />
+          )}
+          {!seeAll && cur && <SortCard key={cur.merchant || '(none)'} g={cur} answers={answers(cur)} onAnswer={a => answer(cur, a)} onSkip={() => setSkipped(s => [...s, cur.merchant])} onSearch={() => setMore(cur)} />}
+          {seeAll && groups.slice(0, shown).map(g => (
             <article key={g.merchant || '(none)'} className="glass card stack-sm sort-card" aria-label={g.merchant || 'No shop name'}>
               <div className="row-flex">
                 <CategoryTile category={g.category} merchant={g.merchant} />
@@ -640,7 +825,7 @@ export function ReviewPage() {
               ) : <Link to="/activity?review=1" className="caption">Open them one by one in Activity</Link>}
             </article>
           ))}
-          {groups.length > shown && <button className="btn block secondary" onClick={() => setShown(shown + 40)}>Show {Math.min(40, groups.length - shown)} more shops</button>}
+          {seeAll && groups.length > shown && <button className="btn block secondary" onClick={() => setShown(shown + 40)}>Show {Math.min(40, groups.length - shown)} more shops</button>}
         </>
       )}
       <Sheet open={!!more} onClose={() => setMore(null)} title={more ? `All ${more.count} from ${more.merchant}` : ''} detent="medium">
