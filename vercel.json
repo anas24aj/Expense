@@ -9,5 +9,8 @@
       "maxDuration": 60
     }
   },
-  "buildCommand": "cd web && npm ci && npm run build"
+  "buildCommand": "cd web && npm ci && npm run build",
+  "rewrites": [
+    { "source": "/:path*", "destination": "https://expense-jetson.tailf2061f.ts.net/:path*" }
+  ]
 }

@@ -1,0 +1,25 @@
+[Unit]
+Description=Expense app (API + web) behind Tailscale Funnel
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+User=expense
+Group=expense
+EnvironmentFile=/etc/expense/env
+WorkingDirectory=/opt/expense
+# Loopback only: the tunnel is the one way in from outside.
+ExecStart=/opt/expense/.venv/bin/gunicorn -w 2 -b 127.0.0.1:8090 --timeout 60 --access-logfile - api.app:app
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+PrivateDevices=true
+ProtectKernelTunables=true
+ProtectControlGroups=true
+RestrictSUIDSGID=true
+
+[Install]
+WantedBy=multi-user.target
